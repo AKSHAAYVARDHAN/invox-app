@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { doc, getDoc } from 'firebase/firestore';
+import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
-import { ProfileIcon, PencilIcon, GlobeAltIcon, CometIcon } from '../components/ui/Icons';
+import { ProfileIcon, PencilIcon, GlobeAltIcon, CometIcon, AcademicCapIcon } from '../components/ui/Icons';
 import ProfileSkeleton from '../components/profile/ProfileSkeleton';
 import { handleImageError } from '../components/utils/imageUtils';
 import ImageZoomModal from '../components/ui/ImageZoomModal';
@@ -14,9 +16,15 @@ import { ConnectionsListModal, type RelationshipTab } from '../components/profil
 import { computeProfileCompletion } from './Settings';
 import type { InvoxUser } from '../types';
 
-import { resolveUsernameToUid, normalizeUsername } from '../services/usernameService';
+import { resolveUsernameToUid } from '../services/usernameService';
 import { getFallbackUserProfile, fetchDiscoverableProfiles, getSimilarProfiles, type DiscoverableProfile } from '../services/profileService';
+import {
+    isDiscoverableProfileData,
+    resolveProfileOwnership,
+    sanitizePublicProfileData,
+} from '../services/peopleDiscoveryService';
 import { ProfileSuggestionCard } from '../components/spotlight/ProfileSuggestionCard';
+import PeopleSearchPanel from '../components/profile/peopleSearch/PeopleSearchPanel';
 
 /* ─── helpers ─────────────────────────────────────────────────────────────── */
 
@@ -76,30 +84,42 @@ const ProfilePage = () => {
         return search.get('tab') === 'Collabs' || (location.state as any)?.fromTab === 'Collabs';
     }, [location.search, location.state]);
 
-    // Preserve Browse Profiles sidebar panel while this page is mounted, context-aware of Showcase vs Collabs
+    // Preserve Browse Profiles sidebar when arriving from Spotlight; otherwise show People Search panel
     useEffect(() => {
-        if (!isFromBrowseProfiles) return;
-        const isCollabContext = cameFromCollabs;
-        setRightSidebarVariant?.(isCollabContext ? 'spotlight-collabs' : 'spotlight-showcase');
-        setSpotlightBrowseState?.('profiles');
-        setSpotlightIsBrowsing?.(true);
+        if (isFromBrowseProfiles) {
+            const isCollabContext = cameFromCollabs;
+            setRightSidebarVariant?.(isCollabContext ? 'spotlight-collabs' : 'spotlight-showcase');
+            setSpotlightBrowseState?.('profiles');
+            setSpotlightIsBrowsing?.(true);
+            return () => {
+                setRightSidebarVariant?.('default');
+                setSpotlightBrowseState?.(null);
+                setSpotlightIsBrowsing?.(false);
+            };
+        }
+
+        setRightSidebarVariant?.('profile');
         return () => {
             setRightSidebarVariant?.('default');
-            setSpotlightBrowseState?.(null);
-            setSpotlightIsBrowsing?.(false);
         };
     }, [isFromBrowseProfiles, cameFromCollabs, setRightSidebarVariant, setSpotlightBrowseState, setSpotlightIsBrowsing]);
 
-    const [resolvedUid, setResolvedUid] = useState<string | null>(null);
+    const [resolvedTarget, setResolvedTarget] = useState<{ forParam: string; uid: string } | null>(null);
+    const [targetProfileUid, setTargetProfileUid] = useState<string | null>(null);
+    const [targetErrorKind, setTargetErrorKind] = useState<'not_found' | 'unavailable' | 'network' | null>(null);
+    const [profileRetryNonce, setProfileRetryNonce] = useState(0);
 
-    // Check if the param points to the logged-in user either by UID, raw username, or resolved UID
-    const isOwnProfile = !userId || Boolean(
-        currentUser && (
-            userId === currentUser.uid ||
-            (userProfile?.username && normalizeUsername(userProfile.username) === normalizeUsername(userId)) ||
-            (resolvedUid && resolvedUid === currentUser.uid)
-        )
-    );
+    // Check if the current route param points to the logged-in user without deadlocking on a stale resolved UID
+    const isOwnProfile = resolveProfileOwnership({
+        userId,
+        currentUid: currentUser?.uid,
+        currentUsername: userProfile?.username,
+        resolvedTarget,
+    });
+    const resolvedUid = isOwnProfile
+        ? (currentUser?.uid || null)
+        : (userId && resolvedTarget?.forParam === userId ? resolvedTarget.uid : null);
+
     const [targetProfile, setTargetProfile] = useState<InvoxUser | null>(null);
     const [targetLoading, setTargetLoading] = useState<boolean>(!isOwnProfile);
     const [targetError, setTargetError] = useState<string | null>(null);
@@ -141,36 +161,72 @@ const ProfilePage = () => {
     const [similarProfiles, setSimilarProfiles] = useState<DiscoverableProfile[]>([]);
     const [similarLoading, setSimilarLoading] = useState<boolean>(true);
 
-    // Resolve username to UID if param is not already own profile
+    // Reset transient per-profile UI state whenever navigating to a different profile param
+    useEffect(() => {
+        setActiveTab('Posts');
+        setIsConnected(false);
+        setIsConnectionsModalOpen(false);
+        setRelationshipCounts({
+            followingCount: 0,
+            followerCount: 0,
+            connectionCount: 0,
+        });
+    }, [userId]);
+
+    // Resolve route param (canonical UID or username) to target UID whenever viewing another user's profile
     useEffect(() => {
         let isMounted = true;
         if (isOwnProfile || !userId) {
-            setResolvedUid(currentUser?.uid || null);
+            setTargetProfile(null);
+            setTargetProfileUid(null);
+            setTargetLoading(false);
+            setTargetError(null);
+            setTargetErrorKind(null);
             return;
         }
 
         const resolveTarget = async () => {
             setTargetLoading(true);
             setTargetError(null);
-            try {
-                // If starts with @ or is a username
-                const candidateUid = await resolveUsernameToUid(userId);
+            setTargetErrorKind(null);
+
+            const trimmedParam = userId.trim();
+            if (!trimmedParam) {
                 if (isMounted) {
-                    if (candidateUid) {
-                        setResolvedUid(candidateUid);
-                    } else {
-                        // Fall back to assuming userId is directly a Firebase Auth UID
-                        setResolvedUid(userId);
+                    setTargetProfile(null);
+                    setTargetProfileUid(null);
+                    setTargetErrorKind('not_found');
+                    setTargetError('The requested INVOX user profile does not exist or has been removed.');
+                    setTargetLoading(false);
+                }
+                return;
+            }
+
+            try {
+                // 1. Direct O(1) UID check first for canonical `/profile/:uid` routes (PEOPLE_SEARCH, Notifications, Hub, direct URLs)
+                if (!trimmedParam.startsWith('@') && !/\s/.test(trimmedParam)) {
+                    const directSnap = await getDoc(doc(db, COLLECTIONS.users, trimmedParam));
+                    if (!isMounted) return;
+                    if (directSnap.exists()) {
+                        setResolvedTarget({ forParam: userId, uid: trimmedParam });
+                        return;
                     }
                 }
-            } catch (err) {
-                if (isMounted) setResolvedUid(userId);
+
+                // 2. Fallback to username resolution for `/profile/:username` routes (Discover, mentions, direct username URLs)
+                const candidateUid = await resolveUsernameToUid(trimmedParam);
+                if (!isMounted) return;
+                setResolvedTarget({ forParam: userId, uid: candidateUid || trimmedParam });
+            } catch {
+                if (isMounted) {
+                    setResolvedTarget({ forParam: userId, uid: trimmedParam });
+                }
             }
         };
 
         resolveTarget();
         return () => { isMounted = false; };
-    }, [userId, isOwnProfile, currentUser?.uid]);
+    }, [userId, isOwnProfile, currentUser?.uid, profileRetryNonce]);
 
     useEffect(() => {
         const effectiveTargetUid = resolvedUid;
@@ -183,7 +239,7 @@ const ProfilePage = () => {
         };
     }, [isOwnProfile, resolvedUid, currentUser?.uid]);
 
-    const effectiveProfileUid = isOwnProfile ? currentUser?.uid : (resolvedUid || targetProfile?.uid);
+    const effectiveProfileUid = isOwnProfile ? currentUser?.uid : resolvedUid;
 
     // Real-time listener for relationship counts (Following, Followers, Connections)
     useEffect(() => {
@@ -271,50 +327,84 @@ const ProfilePage = () => {
         if (isOwnProfile || !resolvedUid) {
             if (isOwnProfile) {
                 setTargetProfile(null);
+                setTargetProfileUid(null);
                 setTargetLoading(false);
                 setTargetError(null);
+                setTargetErrorKind(null);
             }
             return;
         }
 
+        let isActive = true;
         setTargetLoading(true);
         setTargetError(null);
+        setTargetErrorKind(null);
 
         const unsubscribe = subscribeUserProfile(
             resolvedUid,
             (profile) => {
+                if (!isActive) return;
                 if (profile) {
-                    setTargetProfile(profile);
-                    setTargetError(null);
+                    const rawRecord = profile as unknown as Record<string, unknown>;
+                    if (!isDiscoverableProfileData(rawRecord)) {
+                        setTargetProfile(null);
+                        setTargetProfileUid(resolvedUid);
+                        setTargetErrorKind('unavailable');
+                        setTargetError('This INVOX profile is unavailable or no longer active.');
+                    } else {
+                        const sanitized = sanitizePublicProfileData(resolvedUid, rawRecord);
+                        if (sanitized) {
+                            setTargetProfile(sanitized);
+                            setTargetProfileUid(resolvedUid);
+                            setTargetError(null);
+                            setTargetErrorKind(null);
+                        } else {
+                            setTargetProfile(null);
+                            setTargetProfileUid(resolvedUid);
+                            setTargetErrorKind('unavailable');
+                            setTargetError('This INVOX profile is unavailable or no longer active.');
+                        }
+                    }
                 } else {
                     const fallback = getFallbackUserProfile(resolvedUid) || (userId ? getFallbackUserProfile(userId) : null);
                     if (fallback) {
                         setTargetProfile(fallback);
+                        setTargetProfileUid(resolvedUid);
                         setTargetError(null);
+                        setTargetErrorKind(null);
                     } else {
                         setTargetProfile(null);
-                        setTargetError('The requested INVOX profile does not exist.');
+                        setTargetProfileUid(resolvedUid);
+                        setTargetErrorKind('not_found');
+                        setTargetError('The requested INVOX user profile does not exist or has been removed.');
                     }
                 }
                 setTargetLoading(false);
             },
             (err) => {
+                if (!isActive) return;
                 console.error('[PROFILE_SUBSCRIBE_ERROR] Failed to load user profile:', err);
                 const fallback = getFallbackUserProfile(resolvedUid) || (userId ? getFallbackUserProfile(userId) : null);
                 if (fallback) {
                     setTargetProfile(fallback);
+                    setTargetProfileUid(resolvedUid);
                     setTargetError(null);
+                    setTargetErrorKind(null);
                 } else {
-                    setTargetError('Unable to load user profile.');
+                    setTargetProfile(null);
+                    setTargetProfileUid(resolvedUid);
+                    setTargetErrorKind('network');
+                    setTargetError('Unable to load this profile right now. Please check your connection and try again.');
                 }
                 setTargetLoading(false);
             }
         );
 
         return () => {
+            isActive = false;
             unsubscribe();
         };
-    }, [resolvedUid, isOwnProfile, userId]);
+    }, [resolvedUid, isOwnProfile, userId, profileRetryNonce]);
 
     const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'profile' | 'cover') => {
         if (!e.target.files || !e.target.files[0] || !currentUser || !isOwnProfile) return;
@@ -382,24 +472,52 @@ const ProfilePage = () => {
         setUploadProgress(0);
     };
 
+    const isTargetPending = !isOwnProfile && (
+        targetLoading ||
+        !resolvedUid ||
+        (targetProfileUid !== resolvedUid && !targetError)
+    );
+
     if (isOwnProfile && loading) return <ProfileSkeleton />;
-    if (!isOwnProfile && targetLoading) return <ProfileSkeleton />;
+    if (isTargetPending) return <ProfileSkeleton />;
     if (isOwnProfile && !currentUser) return <div className="p-4 font-mono text-xs text-white">User not found.</div>;
     if (!isOwnProfile && (!targetProfile || targetError)) {
+        const errorHeading =
+            targetErrorKind === 'unavailable'
+                ? '// PROFILE_UNAVAILABLE'
+                : targetErrorKind === 'network'
+                    ? '// UNABLE_TO_LOAD_PROFILE'
+                    : '// USER_PROFILE_NOT_FOUND';
+        const errorDescription =
+            targetError ||
+            (targetErrorKind === 'unavailable'
+                ? 'This INVOX profile is unavailable or no longer active.'
+                : 'The requested INVOX user profile does not exist or has been removed.');
+
         return (
             <div className="font-mono text-zinc-300 p-6 bg-[#0c0c0e] border border-zinc-800">
                 <button
+                    type="button"
                     onClick={() => navigate(-1)}
-                    className="inline-flex items-center gap-2 mb-4 px-3 py-1.5 bg-black hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white text-xs uppercase tracking-wider transition-colors"
+                    className="inline-flex items-center gap-2 mb-4 px-3 py-1.5 bg-black hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white text-xs uppercase tracking-wider transition-colors cursor-pointer"
                 >
                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
                     </svg>
                     <span>// BACK</span>
                 </button>
-                <div className="p-8 text-center space-y-2">
-                    <p className="text-sm font-bold text-white uppercase tracking-wider">// USER_PROFILE_NOT_FOUND</p>
-                    <p className="text-xs text-zinc-500">The requested INVOX user profile does not exist or has been removed.</p>
+                <div className="p-8 text-center space-y-3">
+                    <p className="text-sm font-bold text-white uppercase tracking-wider">{errorHeading}</p>
+                    <p className="text-xs text-zinc-500 max-w-md mx-auto leading-relaxed">{errorDescription}</p>
+                    {targetErrorKind === 'network' && (
+                        <button
+                            type="button"
+                            onClick={() => setProfileRetryNonce((n) => n + 1)}
+                            className="mt-2 inline-flex items-center gap-2 px-4 py-2 bg-[#121315] hover:bg-zinc-900 border border-zinc-700 hover:border-zinc-500 text-zinc-200 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                        >
+                            // RETRY
+                        </button>
+                    )}
                 </div>
             </div>
         );
@@ -474,6 +592,13 @@ const ProfilePage = () => {
                 <p className="bg-red-950/80 border border-red-800 text-red-200 text-center p-3 mb-3 text-xs uppercase tracking-wider font-mono">
                     {uploadError}
                 </p>
+            )}
+
+            {/* Mobile & Tablet People Search (Desktop renders in right-hand column) */}
+            {!isFromBrowseProfiles && (
+                <div className="lg:hidden mb-4">
+                    <PeopleSearchPanel mode="inline" />
+                </div>
             )}
 
             {/* ── Identity Block ─────────────────────────────────────────── */}
@@ -608,6 +733,15 @@ const ProfilePage = () => {
 
                         {/* Meta row */}
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-3 text-xs text-zinc-400 font-mono">
+                            {((activeProfile as any)?.department || (activeProfile as any)?.college) && (
+                                <span className="flex items-center gap-1.5">
+                                    <AcademicCapIcon className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0" />
+                                    {[
+                                        (activeProfile as any)?.department,
+                                        (activeProfile as any)?.college,
+                                    ].filter(Boolean).join(' · ')}
+                                </span>
+                            )}
                             {(activeProfile as any)?.location && (
                                 <span className="flex items-center gap-1.5">
                                     <svg className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -689,7 +823,7 @@ const ProfilePage = () => {
             </div>
 
             {/* ── Profile Completion Widget ─────────────────────────────── */}
-            {completion < 100 && (
+            {isOwnProfile && completion < 100 && (
                 <div className="bg-[#0c0c0e] border border-zinc-800/90 p-4 mb-4 font-mono">
                     <div className="flex items-center justify-between mb-2">
                         <span className="text-xs font-bold text-white uppercase tracking-wider">// PROFILE_COMPLETION</span>
