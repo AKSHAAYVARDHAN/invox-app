@@ -6,9 +6,11 @@ import { useAuth } from '../../contexts/AuthContext';
 import type { InvoxUser } from '../../types';
 import { 
     resolveUserLocation, 
-    GeoLocation 
+    GeoLocation,
+    type LocationInput,
 } from '../../utils/geoCoordinates';
 import { generateEarthTextures } from '../../utils/earthTextureGenerator';
+import LocationMissingModal, { shouldShowLocationMissingModal } from './LocationMissingModal';
 import { 
     subscribeUserRelationships, 
     getProfilesByIds, 
@@ -391,7 +393,14 @@ function calculateSmartPopupPosition(
 const InteractiveGlobe: React.FC = () => {
     const containerRef = useRef<HTMLDivElement>(null);
     const navigate = ReactRouterDOM.useNavigate();
-    const { currentUser, userProfile } = useAuth();
+    const { currentUser, userProfile, loading: authLoading } = useAuth();
+
+    // Per-session modal dismissal state (never persisted; resets on reload, revisit, or account change)
+    const [dismissedLocationModalUid, setDismissedLocationModalUid] = useState<string | null>(null);
+
+    useEffect(() => {
+        setDismissedLocationModalUid(null);
+    }, [currentUser?.uid]);
 
     // Real data state
     const [relationships, setRelationships] = useState<UserRelationshipCounts | null>(null);
@@ -559,8 +568,17 @@ const InteractiveGlobe: React.FC = () => {
         let hasLocation = false;
 
         if (currentUser && userProfile) {
-            const rawLoc = userProfile.location || (userProfile as any).city || (userProfile as any).country;
-            const geo = resolveUserLocation(rawLoc, currentUser.uid);
+            const rawProfileAny = userProfile as unknown as Record<string, unknown>;
+            const geo = resolveUserLocation(
+                {
+                    rawLocation: userProfile.location,
+                    city: typeof rawProfileAny.city === 'string' ? rawProfileAny.city : undefined,
+                    country: typeof rawProfileAny.country === 'string' ? rawProfileAny.country : undefined,
+                    countryCode: typeof rawProfileAny.countryCode === 'string' ? rawProfileAny.countryCode : undefined,
+                    coordinates: rawProfileAny.coordinates as LocationInput['coordinates'],
+                },
+                currentUser.uid,
+            );
 
             if (geo) {
                 hasLocation = true;
@@ -1611,26 +1629,22 @@ const InteractiveGlobe: React.FC = () => {
                 </div>
             </div>
 
-            {/* Notice if Signed-In User Lacks a Configured Profile Location */}
-            {currentUser && !hasCurrentUserLocation && (
-                <div className="absolute top-24 left-6 z-20 pointer-events-auto max-w-md bg-[#0c0c0e]/95 border border-amber-500/40 p-3 shadow-2xl backdrop-blur-md text-[11px] font-mono">
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                        <div className="flex items-center gap-1.5 text-amber-400 font-bold">
-                            <span className="w-1.5 h-1.5 bg-amber-400 animate-pulse"></span>
-                            <span>// HOST_NODE_LOCATION_MISSING</span>
-                        </div>
-                    </div>
-                    <p className="text-zinc-400 text-[10px] leading-relaxed mb-2">
-                        Set your country or city in Settings to anchor network arcs from your profile to connected users across the globe.
-                    </p>
-                    <button
-                        onClick={() => navigate('/settings')}
-                        className="bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/50 px-2.5 py-1 text-[10px] font-bold tracking-wider transition-colors uppercase"
-                    >
-                        Configure Location →
-                    </button>
-                </div>
-            )}
+            {/* Centered Viewport Modal via React Portal if Authenticated User Lacks a Configured Location */}
+            <LocationMissingModal
+                isOpen={shouldShowLocationMissingModal({
+                    authLoading,
+                    currentUid: currentUser?.uid,
+                    userProfile,
+                    hasResolvedLocation: hasCurrentUserLocation,
+                    dismissedForUid: dismissedLocationModalUid,
+                })}
+                onClose={() => {
+                    if (currentUser?.uid) {
+                        setDismissedLocationModalUid(currentUser.uid);
+                    }
+                }}
+                onConfigureLocation={() => navigate('/settings')}
+            />
 
             {/* Empty State Overlay when Filter Yields Zero Visible Network Nodes */}
             {!isLoading && filteredNodes.length <= (hasCurrentUserLocation ? 1 : 0) && (
