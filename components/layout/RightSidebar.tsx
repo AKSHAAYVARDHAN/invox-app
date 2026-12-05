@@ -1070,9 +1070,8 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
         if (!isPinnedView) {
             setPinnedViewMode('options');
             setPinnedProfileSearchQuery('');
-            setShowPinnedProfiles?.(false);
         }
-    }, [isPinnedView, setShowPinnedProfiles]);
+    }, [isPinnedView]);
 
     const isCollabs = variant === 'spotlight-collabs' || searchParams.get('tab') === 'Collabs';
 
@@ -1096,7 +1095,7 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
                             className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer"
                         >
                                 <ArrowLeftIcon className="w-4 h-4" />
-                                <span>{isCollabs ? '// BACK_TO_COLLABS' : '// BACK_TO_SHOWCASE'}</span>
+                                <span>{isCollabs ? '// BACK_TO_COLLABS' : '// BACK TO SHOWCASE'}</span>
                             </button>
                         </div>
                         <div className="bg-[#0c0c0e] border border-zinc-800 p-4 mx-4">
@@ -1145,9 +1144,21 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
                         {pinnedViewMode === 'options' ? (
                             <>
                                 <div className="flex items-center justify-between px-4">
-                                    <button onClick={() => { setIsPinnedView(false); setShowPinnedHighlights(false); setShowPinnedProfiles?.(false); }} className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer">
+                                    <button
+                                        onClick={() => {
+                                            setIsPinnedView(false);
+                                            if (showPinnedHighlights) {
+                                                setShowPinnedHighlights(false);
+                                                setShowPinnedProfiles?.(false);
+                                                setSpotlightBrowseState(null);
+                                                setSpotlightIsBrowsing?.(false);
+                                                navigate('/spotlight?tab=Showcase');
+                                            }
+                                        }}
+                                        className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer"
+                                    >
                                         <ArrowLeftIcon className="w-4 h-4" />
-                                        <span>// PINNED</span>
+                                        <span>// BACK TO SHOWCASE</span>
                                     </button>
                                 </div>
                                 <div className="bg-[#0c0c0e] border border-zinc-800 p-4 mx-4">
@@ -1189,9 +1200,9 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
                         ) : (
                             <>
                                 <div className="flex items-center justify-between px-4">
-                                    <button onClick={() => { setPinnedViewMode('options'); setPinnedProfileSearchQuery(''); setShowPinnedProfiles?.(false); }} className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer">
+                                    <button onClick={() => { setPinnedViewMode('options'); setPinnedProfileSearchQuery(''); }} className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer">
                                         <ArrowLeftIcon className="w-4 h-4" />
-                                        <span>// PINNED_PROFILES</span>
+                                        <span>// BACK TO PINS</span>
                                     </button>
                                     {followedProfiles.length > 0 && (
                                         <span className="font-mono text-[10px] text-zinc-400 border border-zinc-800 bg-black px-2 py-0.5">

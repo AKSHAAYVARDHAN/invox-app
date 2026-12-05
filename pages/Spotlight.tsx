@@ -1420,7 +1420,6 @@ const PinnedHighlightsView: React.FC<PinnedHighlightsViewProps> = ({
     userSavedIds,
     userLikedIds,
     userFollowingIds = new Set(),
-    onBackToShowcase,
     onBrowseShowcase,
     onToggleFollowCreator,
     onBookmarkToggle,
@@ -1567,15 +1566,7 @@ const PinnedHighlightsView: React.FC<PinnedHighlightsViewProps> = ({
             {/* Header banner */}
             <div className="bg-[#0c0c0e] border border-zinc-800 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <button
-                        onClick={onBackToShowcase}
-                        className="text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider flex items-center gap-1.5 transition-colors mb-2.5 cursor-pointer"
-                    >
-                        <ArrowLeftIcon className="w-3.5 h-3.5" />
-                        <span>// BACK TO SHOWCASE</span>
-                    </button>
-                    <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-500 block">// PINNED_FEED</span>
-                    <h2 className="text-xl font-bold font-mono text-white tracking-wide mt-0.5">PINNED_HIGHLIGHTS</h2>
+                    <h2 className="text-xl font-bold font-mono text-white tracking-wide">PINNED_HIGHLIGHTS</h2>
                     <p className="text-xs font-mono text-zinc-400 mt-1">Your saved projects, collected in one place for easy access.</p>
                 </div>
                 {currentUser && savedProjects.length > 0 && (
@@ -1763,7 +1754,6 @@ const PinnedProfilesFeedView: React.FC<PinnedProfilesFeedViewProps> = ({
     userFollowingIds,
     userLikedIds,
     userSavedIds,
-    onBackToShowcase,
     onBrowseShowcase,
     onToggleFollowCreator,
     onBookmarkToggle,
@@ -1854,15 +1844,7 @@ const PinnedProfilesFeedView: React.FC<PinnedProfilesFeedViewProps> = ({
             {/* Header banner */}
             <div className="bg-[#0c0c0e] border border-zinc-800 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <button
-                        onClick={onBackToShowcase}
-                        className="text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider flex items-center gap-1.5 transition-colors mb-2.5 cursor-pointer"
-                    >
-                        <ArrowLeftIcon className="w-3.5 h-3.5" />
-                        <span>// BACK TO SHOWCASE</span>
-                    </button>
-                    <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-500 block">// PINNED_FEED</span>
-                    <h2 className="text-xl font-bold font-mono text-white tracking-wide mt-0.5">PINNED_PROFILES</h2>
+                    <h2 className="text-xl font-bold font-mono text-white tracking-wide">PINNED_PROFILES</h2>
                     <p className="text-xs font-mono text-zinc-400 mt-1">Showcase projects authored by creators you follow.</p>
                 </div>
                 {currentUser && userFollowingIds.size > 0 && (
@@ -4818,7 +4800,7 @@ export const SpotlightPage = () => {
     return (
         <div className={isCollabManagement ? 'flex-1 flex flex-col min-h-0' : 'space-y-4'}>
             {/* Top Navigation Bar: Exact Segmented Slide-Bar UI System from My Space / Explore */}
-            {!selectedOfferType && !showPinnedHighlights && !spotlightBrowseState && !isCollabManagement && (
+            {!selectedOfferType && !showPinnedHighlights && !showPinnedProfiles && !spotlightBrowseState && !isCollabManagement && (
                 <SegmentedSlideBar
                     tabs={mainTabs}
                     activeTab={activeTab}
@@ -4827,7 +4809,7 @@ export const SpotlightPage = () => {
             )}
 
             {/* Conditional Category & Domain Filters for Showcase / Collabs */}
-            {!selectedOfferType && !showPinnedHighlights && activeTab !== 'Leap' && !spotlightBrowseState && !isCollabManagement && (
+            {!selectedOfferType && !showPinnedHighlights && !showPinnedProfiles && activeTab !== 'Leap' && !spotlightBrowseState && !isCollabManagement && (
                 <>
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-3 mb-3 no-scrollbar">
                         {categoryFilters.map(category => (
@@ -4854,7 +4836,7 @@ export const SpotlightPage = () => {
             )}
            
             {/* Sub-tabs for Leap */}
-            {activeTab === 'Leap' && !selectedOfferType && !showPinnedHighlights && (
+            {activeTab === 'Leap' && !selectedOfferType && !showPinnedHighlights && !showPinnedProfiles && (
                 <div className="flex border-b border-zinc-800 mb-5">
                     <button
                         onClick={() => handleLeapTabChange('GoForIt')}
