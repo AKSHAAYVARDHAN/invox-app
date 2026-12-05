@@ -178,7 +178,7 @@ const CommunitySuggestionCard: React.FC<{
     const displayedMembers = getAdjustedMemberCount(community.members, !!isMember, community);
 
     return (
-        <div className="bg-[#0c0c0e] p-4 border border-zinc-800 hover:border-zinc-700 w-96 flex-shrink-0 flex flex-col h-full min-h-[12rem] transition-colors font-mono">
+        <div className="bg-[#0c0c0e] p-4 border border-zinc-800 hover:border-zinc-700 w-96 flex-shrink-0 flex flex-col min-h-[12rem] transition-colors font-mono">
             <div className="flex justify-between items-start mb-3">
                 <div className="flex items-center gap-3">
                     {community.avatarUrl ? (
@@ -675,7 +675,7 @@ const CommunitiesPage = () => {
                 {suggestionData.map(categoryData => (
                   <div key={categoryData.category} className="mb-6">
                     <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-zinc-400 mb-3 border-b border-zinc-800 pb-1.5">{categoryData.category}</h3>
-                    <div className="flex overflow-x-auto space-x-3 pb-2 no-scrollbar items-stretch">
+                    <div className="flex overflow-x-auto overflow-y-hidden overscroll-y-auto space-x-3 pb-2 no-scrollbar items-stretch">
                       {categoryData.communities.map(community => (
                         <CommunitySuggestionCard 
                             key={community.id} 
