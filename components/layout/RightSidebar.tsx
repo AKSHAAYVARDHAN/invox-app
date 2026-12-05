@@ -984,6 +984,25 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
     const [pinnedViewMode, setPinnedViewMode] = useState<'options' | 'profiles'>('options');
     const [followedProfiles, setFollowedProfiles] = useState<InvoxUser[]>([]);
     const [isLoadingProfiles, setIsLoadingProfiles] = useState(false);
+    const [pinnedProfileSearchQuery, setPinnedProfileSearchQuery] = useState('');
+    const pinnedProfileSearchInputRef = useRef<HTMLInputElement>(null);
+
+    const filteredFollowedProfiles = React.useMemo(() => {
+        const query = pinnedProfileSearchQuery.trim().toLowerCase();
+        if (!query) return followedProfiles;
+        const queryWithoutAt = query.startsWith('@') ? query.slice(1) : query;
+        return followedProfiles.filter((user) => {
+            const displayName = (user.displayName || '').toLowerCase();
+            const username = (user.username || '').toLowerCase();
+            const handle = username ? `@${username}` : '';
+            return (
+                displayName.includes(query) ||
+                username.includes(query) ||
+                (queryWithoutAt.length > 0 && username.includes(queryWithoutAt)) ||
+                handle.includes(query)
+            );
+        });
+    }, [followedProfiles, pinnedProfileSearchQuery]);
 
     useEffect(() => {
         if (!currentUser?.uid) {
@@ -1027,6 +1046,7 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
         setIsBrowsingView(false);
         setIsPinnedView(false);
         setPinnedViewMode('options');
+        setPinnedProfileSearchQuery('');
         setSpotlightBrowseState(null);
         setShowPinnedHighlights(false);
         setShowPinnedProfiles?.(false);
@@ -1049,6 +1069,7 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
     useEffect(() => {
         if (!isPinnedView) {
             setPinnedViewMode('options');
+            setPinnedProfileSearchQuery('');
             setShowPinnedProfiles?.(false);
         }
     }, [isPinnedView, setShowPinnedProfiles]);
@@ -1168,7 +1189,7 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
                         ) : (
                             <>
                                 <div className="flex items-center justify-between px-4">
-                                    <button onClick={() => { setPinnedViewMode('options'); setShowPinnedProfiles?.(false); }} className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer">
+                                    <button onClick={() => { setPinnedViewMode('options'); setPinnedProfileSearchQuery(''); setShowPinnedProfiles?.(false); }} className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer">
                                         <ArrowLeftIcon className="w-4 h-4" />
                                         <span>// PINNED_PROFILES</span>
                                     </button>
@@ -1178,81 +1199,129 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
                                         </span>
                                     )}
                                 </div>
-                                <div className="bg-[#0c0c0e] border border-zinc-800 p-4 mx-4">
-                                    {!currentUser ? (
-                                        <div className="py-6 text-center font-mono text-xs text-zinc-500 space-y-3">
-                                            <p className="text-zinc-300 font-bold text-xs">// SIGN IN REQUIRED</p>
-                                            <p className="text-zinc-500 text-[11px] leading-relaxed">Sign in to view and manage your followed creators.</p>
+                                <div className="px-4 space-y-3 min-w-0">
+                                    <div className="relative w-full">
+                                        <MagnifyingGlassIcon className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                        <input
+                                            ref={pinnedProfileSearchInputRef}
+                                            type="text"
+                                            value={pinnedProfileSearchQuery}
+                                            onChange={(e) => setPinnedProfileSearchQuery(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Escape' && pinnedProfileSearchQuery) {
+                                                    e.preventDefault();
+                                                    setPinnedProfileSearchQuery('');
+                                                }
+                                            }}
+                                            placeholder="SEARCH PINNED CREATORS..."
+                                            aria-label="Search pinned creators"
+                                            className="w-full min-w-0 bg-[#0c0c0e] border border-zinc-800 hover:border-zinc-700 focus:border-zinc-500 focus:outline-none py-2.5 pl-9 pr-8 font-mono text-xs text-white placeholder-zinc-500 transition-colors"
+                                        />
+                                        {pinnedProfileSearchQuery && (
                                             <button
-                                                onClick={() => navigate('/login')}
-                                                className="px-4 py-2 bg-white text-black font-bold uppercase text-xs hover:bg-zinc-200 transition-colors cursor-pointer"
+                                                type="button"
+                                                onClick={() => {
+                                                    setPinnedProfileSearchQuery('');
+                                                    pinnedProfileSearchInputRef.current?.focus();
+                                                }}
+                                                aria-label="Clear search"
+                                                title="Clear search"
+                                                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-500 hover:text-white transition-colors cursor-pointer"
                                             >
-                                                SIGN IN
+                                                <CloseIcon className="w-3.5 h-3.5" />
                                             </button>
-                                        </div>
-                                    ) : isLoadingProfiles ? (
-                                        <div className="py-8 text-center font-mono text-xs text-zinc-500 space-y-2">
-                                            <div className="w-5 h-5 border border-zinc-600 border-t-white animate-spin mx-auto" />
-                                            <p className="text-[10px] uppercase tracking-widest text-zinc-500">// LOADING PROFILES...</p>
-                                        </div>
-                                    ) : followedProfiles.length === 0 ? (
-                                        <div className="py-6 text-center font-mono text-xs space-y-3">
-                                            <p className="text-zinc-300 font-bold text-xs">// NO FOLLOWED CREATORS</p>
-                                            <p className="text-zinc-400 text-xs leading-relaxed">
-                                                Your network starts here. Follow creators whose work interests you.
-                                            </p>
-                                            <div className="pt-2">
+                                        )}
+                                    </div>
+                                    <div className="bg-[#0c0c0e] border border-zinc-800 p-4">
+                                        {!currentUser ? (
+                                            <div className="py-6 text-center font-mono text-xs text-zinc-500 space-y-3">
+                                                <p className="text-zinc-300 font-bold text-xs">// SIGN IN REQUIRED</p>
+                                                <p className="text-zinc-500 text-[11px] leading-relaxed">Sign in to view and manage your followed creators.</p>
                                                 <button
-                                                    onClick={() => {
-                                                        setIsPinnedView(false);
-                                                        setShowPinnedProfiles?.(false);
-                                                        setShowPinnedHighlights(false);
-                                                        navigate('/spotlight?tab=Showcase');
-                                                    }}
-                                                    className="w-full py-2 bg-white text-black font-bold uppercase text-xs hover:bg-zinc-200 transition-colors shadow-sm cursor-pointer"
+                                                    onClick={() => navigate('/login')}
+                                                    className="px-4 py-2 bg-white text-black font-bold uppercase text-xs hover:bg-zinc-200 transition-colors cursor-pointer"
                                                 >
-                                                    BROWSE SHOWCASE
+                                                    SIGN IN
                                                 </button>
                                             </div>
-                                        </div>
-                                    ) : (
-                                        <div className="space-y-3 max-h-[60vh] overflow-y-auto no-scrollbar pr-0.5">
-                                            {followedProfiles.map((user) => {
-                                                const userDisplayName = user.displayName || user.username || 'Creator';
-                                                const userAvatar = user.photoURL || `https://picsum.photos/seed/${user.uid}/200`;
-                                                return (
-                                                    <div key={user.uid} className="flex items-center justify-between border-b border-zinc-900 pb-2.5 last:border-0 last:pb-0">
-                                                        <div 
-                                                            onClick={() => navigate(`/profile/${user.uid}`)}
-                                                            className="flex items-center gap-2.5 min-w-0 pr-2 cursor-pointer group"
-                                                        >
-                                                            <img 
-                                                                src={userAvatar} 
-                                                                onError={handleImageError} 
-                                                                alt={userDisplayName} 
-                                                                className="w-8 h-8 object-cover border border-zinc-800 flex-shrink-0 group-hover:border-zinc-500 transition-colors" 
-                                                            />
-                                                            <div className="min-w-0">
-                                                                <p className="font-mono text-xs text-white truncate font-medium group-hover:text-zinc-300 transition-colors">
-                                                                    {userDisplayName}
-                                                                </p>
-                                                                {user.username && (
-                                                                    <p className="font-mono text-[10px] text-zinc-500 truncate">@{user.username}</p>
-                                                                )}
+                                        ) : isLoadingProfiles ? (
+                                            <div className="py-8 text-center font-mono text-xs text-zinc-500 space-y-2">
+                                                <div className="w-5 h-5 border border-zinc-600 border-t-white animate-spin mx-auto" />
+                                                <p className="text-[10px] uppercase tracking-widest text-zinc-500">// LOADING PROFILES...</p>
+                                            </div>
+                                        ) : followedProfiles.length === 0 ? (
+                                            <div className="py-6 text-center font-mono text-xs space-y-3">
+                                                <p className="text-zinc-300 font-bold text-xs">// NO FOLLOWED CREATORS</p>
+                                                <p className="text-zinc-400 text-xs leading-relaxed">
+                                                    Your network starts here. Follow creators whose work interests you.
+                                                </p>
+                                                <div className="pt-2">
+                                                    <button
+                                                        onClick={() => {
+                                                            setIsPinnedView(false);
+                                                            setShowPinnedProfiles?.(false);
+                                                            setShowPinnedHighlights(false);
+                                                            navigate('/spotlight?tab=Showcase');
+                                                        }}
+                                                        className="w-full py-2 bg-white text-black font-bold uppercase text-xs hover:bg-zinc-200 transition-colors shadow-sm cursor-pointer"
+                                                    >
+                                                        BROWSE SHOWCASE
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ) : filteredFollowedProfiles.length === 0 ? (
+                                            <div className="py-6 text-center font-mono text-xs space-y-2">
+                                                <p className="text-zinc-400 font-medium uppercase tracking-wider">NO MATCHING CREATORS</p>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setPinnedProfileSearchQuery('');
+                                                        pinnedProfileSearchInputRef.current?.focus();
+                                                    }}
+                                                    className="text-[10px] text-zinc-500 hover:text-white uppercase tracking-wider underline underline-offset-4 transition-colors cursor-pointer"
+                                                >
+                                                    CLEAR SEARCH
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <div className="space-y-3 max-h-[60vh] overflow-y-auto no-scrollbar pr-0.5">
+                                                {filteredFollowedProfiles.map((user) => {
+                                                    const userDisplayName = user.displayName || user.username || 'Creator';
+                                                    const userAvatar = user.photoURL || `https://picsum.photos/seed/${user.uid}/200`;
+                                                    return (
+                                                        <div key={user.uid} className="flex items-center justify-between border-b border-zinc-900 pb-2.5 last:border-0 last:pb-0">
+                                                            <div 
+                                                                onClick={() => navigate(`/profile/${user.uid}`)}
+                                                                className="flex items-center gap-2.5 min-w-0 pr-2 cursor-pointer group"
+                                                            >
+                                                                <img 
+                                                                    src={userAvatar} 
+                                                                    onError={handleImageError} 
+                                                                    alt={userDisplayName} 
+                                                                    className="w-8 h-8 object-cover border border-zinc-800 flex-shrink-0 group-hover:border-zinc-500 transition-colors" 
+                                                                />
+                                                                <div className="min-w-0">
+                                                                    <p className="font-mono text-xs text-white truncate font-medium group-hover:text-zinc-300 transition-colors">
+                                                                        {userDisplayName}
+                                                                    </p>
+                                                                    {user.username && (
+                                                                        <p className="font-mono text-[10px] text-zinc-500 truncate">@{user.username}</p>
+                                                                    )}
+                                                                </div>
                                                             </div>
+                                                            <button 
+                                                                onClick={() => navigate(`/profile/${user.uid}`)}
+                                                                className="bg-zinc-900 text-zinc-300 border border-zinc-750 hover:border-zinc-500 hover:text-white px-2.5 py-1 font-mono text-[10px] uppercase transition-colors flex-shrink-0 cursor-pointer"
+                                                                title={`View ${userDisplayName}'s profile`}
+                                                            >
+                                                                VIEW
+                                                            </button>
                                                         </div>
-                                                        <button 
-                                                            onClick={() => navigate(`/profile/${user.uid}`)}
-                                                            className="bg-zinc-900 text-zinc-300 border border-zinc-750 hover:border-zinc-500 hover:text-white px-2.5 py-1 font-mono text-[10px] uppercase transition-colors flex-shrink-0 cursor-pointer"
-                                                            title={`View ${userDisplayName}'s profile`}
-                                                        >
-                                                            VIEW
-                                                        </button>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
                             </>
                         )}
