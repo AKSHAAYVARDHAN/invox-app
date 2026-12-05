@@ -3,6 +3,7 @@ import React, { useState, useRef, useEffect } from 'react';
 // FIX: Use namespace import for react-router-dom to avoid "no exported member" issues.
 import * as ReactRouterDOM from 'react-router-dom';
 import { HomeIcon, ExploreIcon, SpotlightIcon, CommunityIcon, HubIcon, LogoutIcon, TrendingUpIcon, MicrophoneIcon, CubeIcon, ProfileIcon, CogIcon, BellIcon } from '../ui/Icons';
+import { AIAssistantButton } from '../ui/AIAssistant';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { usePlatformConfig } from '../../contexts/PlatformConfigContext';
@@ -105,7 +106,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, toggleSidebar, resetHu
             <aside className={`fixed top-0 left-0 h-full bg-[#080808] w-64 p-4 z-40 transform transition-transform duration-200 ease-out lg:translate-x-0 ${isOpen ? 'translate-x-0' : '-translate-x-full'} border-r border-zinc-800/80 flex flex-col`}>
                 <div className="flex-1 flex flex-col min-h-0">
                     {/* Brand header */}
-                    <div className="mb-6 pt-1 pb-4 border-b border-zinc-800/80 flex items-center justify-between">
+                    <div className="mb-4 pt-1 pb-4 border-b border-zinc-800/80 flex items-center justify-between">
                         <h1 className="text-lg font-bold tracking-tight text-white font-mono uppercase">
                             INVOX
                         </h1>
@@ -119,6 +120,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, toggleSidebar, resetHu
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                             </svg>
                         </button>
+                    </div>
+
+                    {/* SPARK_AI Entry */}
+                    <div className="pb-4 mb-4 border-b border-zinc-800/80">
+                        <AIAssistantButton
+                            variant="sidebar"
+                            onActivate={() => {
+                                if (isOpen) {
+                                    toggleSidebar();
+                                }
+                            }}
+                        />
                     </div>
 
                     {/* Navigation section */}

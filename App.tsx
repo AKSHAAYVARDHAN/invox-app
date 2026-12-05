@@ -25,7 +25,7 @@ import { LandingPage } from './pages/LandingPage';
 import AdminPage from './pages/admin/AdminPage';
 import AdminRoute from './components/admin/AdminRoute';
 import ProtectedRoute from './components/auth/ProtectedRoute';
-import { AIAssistantButton, AIChatModal } from './components/ui/AIAssistant';
+import { AIChatModal } from './components/ui/AIAssistant';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { PlatformConfigProvider, usePlatformConfig } from './contexts/PlatformConfigContext';
 import { NotificationProvider } from './contexts/NotificationContext';
@@ -416,7 +416,6 @@ const ProtectedLayout = () => {
                     />
                 </div>
             </div>
-            <AIAssistantButton />
             <GoForItFilterModal
                 isOpen={isFilterModalOpen}
                 onClose={() => setIsFilterModalOpen(false)}
