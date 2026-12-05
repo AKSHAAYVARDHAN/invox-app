@@ -310,15 +310,6 @@ const DiscoverSidebar: React.FC<Pick<RightSidebarProps, 'activityFilter' | 'setA
                                 </div>
                             </div>
                         </div>
-
-                        <footer className="text-[11px] font-mono text-zinc-600 space-x-2 px-4 mt-auto">
-                            <a href="#" className="hover:text-zinc-400">TERMS</a>
-                            <span>/</span>
-                            <a href="#" className="hover:text-zinc-400">PRIVACY</a>
-                            <span>/</span>
-                            <a href="#" className="hover:text-zinc-400">ABOUT</a>
-                            <span className="block mt-1 text-[10px]">© 2025 INVOX SYSTEM</span>
-                        </footer>
                     </>
                 )}
             </div>
