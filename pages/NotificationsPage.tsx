@@ -1,6 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useNotifications } from '../contexts/NotificationContext';
+import { useNavigate, useOutletContext } from 'react-router-dom';
+import {
+    useNotifications,
+    matchesNotificationCategory,
+    matchesNotificationSearch,
+} from '../contexts/NotificationContext';
+import NotificationControlCenter from '../components/notifications/NotificationControlCenter';
 import { formatRelativeTime } from '../utils/dateUtils';
 import { handleImageError } from '../components/utils/imageUtils';
 import {
@@ -106,6 +111,11 @@ export const resolveNotificationRoute = (notif: InvoxNotification): string => {
 
 export const NotificationsPage: React.FC = () => {
     const navigate = useNavigate();
+    const outletContext = useOutletContext<{
+        setRightSidebarVariant?: (variant: string) => void;
+    } | null>() ?? {};
+    const { setRightSidebarVariant } = outletContext;
+
     const {
         notifications,
         unreadCount,
@@ -114,6 +124,10 @@ export const NotificationsPage: React.FC = () => {
         error,
         filter,
         setFilter,
+        categoryFilter,
+        setCategoryFilter,
+        debouncedSearchQuery,
+        clearSearch,
         markAsRead,
         markAllAsRead,
         deleteNotification,
@@ -124,12 +138,20 @@ export const NotificationsPage: React.FC = () => {
         loadingMore,
     } = useNotifications();
 
-    const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'MESSAGES' | 'TEAMS' | 'COLLABS' | 'CONNECTIONS'>('ALL');
     const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
     const [isMarkingAll, setIsMarkingAll] = useState<boolean>(false);
     const [confirmClearRead, setConfirmClearRead] = useState<boolean>(false);
     const [isClearingRead, setIsClearingRead] = useState<boolean>(false);
     const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+    // Activate Notification Control Center in the right sidebar on mount
+    useEffect(() => {
+        setRightSidebarVariant?.('notifications');
+        return () => {
+            setRightSidebarVariant?.('default');
+            clearSearch();
+        };
+    }, [setRightSidebarVariant, clearSearch]);
 
     // Auto-dismiss transient confirmation status banner
     useEffect(() => {
@@ -145,34 +167,17 @@ export const NotificationsPage: React.FC = () => {
         }
     }, [readCount, confirmClearRead]);
 
-    // Filter notifications by tab and category in memory (zero re-subscription flicker)
+    const hasActiveSearch = debouncedSearchQuery.trim().length > 0;
+
+    // Filter notifications by tab, shared category filter, and real-time search query
     const displayedNotifications = useMemo(() => {
-        let list = notifications;
-
-        if (filter === 'unread') {
-            list = list.filter((n) => !n.read);
-        }
-
-        if (categoryFilter === 'MESSAGES') {
-            list = list.filter((n) =>
-                n.type.includes('message') || n.targetType === 'message'
-            );
-        } else if (categoryFilter === 'TEAMS') {
-            list = list.filter((n) =>
-                n.type.includes('team') || n.targetType === 'team'
-            );
-        } else if (categoryFilter === 'COLLABS') {
-            list = list.filter((n) =>
-                n.type.includes('collab') || n.targetType === 'application' || n.targetType === 'collab'
-            );
-        } else if (categoryFilter === 'CONNECTIONS') {
-            list = list.filter((n) =>
-                n.type.includes('connection') || n.targetType === 'profile'
-            );
-        }
-
-        return list;
-    }, [notifications, filter, categoryFilter]);
+        return notifications.filter((n) => {
+            if (filter === 'unread' && n.read) return false;
+            if (!matchesNotificationCategory(n, categoryFilter)) return false;
+            if (!matchesNotificationSearch(n, debouncedSearchQuery)) return false;
+            return true;
+        });
+    }, [notifications, filter, categoryFilter, debouncedSearchQuery]);
 
     // Handle clicking a notification to mark as read and navigate cleanly to its source event
     const handleNotificationClick = async (notif: InvoxNotification, e?: React.MouseEvent) => {
@@ -278,7 +283,7 @@ export const NotificationsPage: React.FC = () => {
     };
 
     return (
-        <div className="font-mono text-zinc-200 space-y-6 pb-12 max-w-4xl mx-auto">
+        <div className="w-full min-w-0 font-mono text-zinc-200 space-y-6 pb-12 max-w-4xl mx-auto">
             {/* Top Header */}
             <div className="bg-[#0c0c0e] border border-zinc-800/90 p-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
@@ -392,6 +397,11 @@ export const NotificationsPage: React.FC = () => {
                 </div>
             </div>
 
+            {/* Tablet & Mobile Collapsible Control Center */}
+            <div className="lg:hidden">
+                <NotificationControlCenter mode="inline" />
+            </div>
+
             {/* Subtle Action Feedback Banner */}
             {statusMessage && (
                 <div className="bg-emerald-950/20 border border-emerald-800/60 px-4 py-2.5 text-xs text-emerald-300 flex items-center justify-between gap-3">
@@ -445,24 +455,35 @@ export const NotificationsPage: React.FC = () => {
                     </div>
                     <div>
                         <p className="text-xs font-bold text-zinc-300 uppercase tracking-widest">
-                            {filter === 'unread'
+                            {hasActiveSearch
+                                ? '// NO_MATCHING_SIGNALS'
+                                : filter === 'unread'
                                 ? '// ALL_CAUGHT_UP // NO UNREAD SIGNALS'
                                 : '// RADAR_SILENT // NO NOTIFICATIONS FOUND'}
                         </p>
                         <p className="text-xs text-zinc-500 mt-1 max-w-sm mx-auto">
-                            {filter === 'unread'
+                            {hasActiveSearch
+                                ? `No notifications matched "${debouncedSearchQuery.trim()}". Clear the search to restore your current filters.`
+                                : filter === 'unread'
                                 ? 'All transmission signals have been acknowledged. Check back when new messages or team activities arrive.'
                                 : 'Incoming direct messages, team invites, collab status updates, and comrade connection requests will appear here.'}
                         </p>
                     </div>
-                    {filter === 'unread' && notifications.length > 0 && (
+                    {hasActiveSearch ? (
+                        <button
+                            onClick={clearSearch}
+                            className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold uppercase tracking-wider text-white transition-colors"
+                        >
+                            CLEAR SEARCH
+                        </button>
+                    ) : filter === 'unread' && notifications.length > 0 ? (
                         <button
                             onClick={() => setFilter('all')}
                             className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold uppercase tracking-wider text-white transition-colors"
                         >
                             VIEW ALL ARCHIVED SIGNALS
                         </button>
-                    )}
+                    ) : null}
                 </div>
             )}
 

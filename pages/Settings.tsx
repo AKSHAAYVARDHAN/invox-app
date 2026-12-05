@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, KeyboardEvent } from 'react';
-import { useOutletContext, useNavigate } from 'react-router-dom';
+import { useOutletContext, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { updateUserEmail, updateUserPassword, updateUserAuthProfile } from '../services/authService';
 import { COLLECTIONS, updateDocument } from '../services/firestoreService';
@@ -241,8 +241,18 @@ const TABS = [
 
 const SettingsPage = () => {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
     const { currentUser, userProfile } = useAuth();
-    const [activeTab, setActiveTab] = useState('personal');
+    const requestedTab = searchParams.get('tab');
+    const [activeTab, setActiveTab] = useState(() =>
+        requestedTab && TABS.some((t) => t.id === requestedTab) ? requestedTab : 'personal'
+    );
+
+    useEffect(() => {
+        if (requestedTab && TABS.some((t) => t.id === requestedTab)) {
+            setActiveTab(requestedTab);
+        }
+    }, [requestedTab]);
 
     // Notify RightSidebar to switch to settings variant
     const outletContext = useOutletContext<{

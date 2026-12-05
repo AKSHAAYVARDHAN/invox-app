@@ -53,6 +53,7 @@ import DomainFilter from '../ui/DomainFilter';
 import { useCollabDashboardData } from '../spotlight/useCollabDashboardData';
 import SettingsSidebar from '../settings/SettingsSidebar';
 import PeopleSearchPanel from '../profile/peopleSearch/PeopleSearchPanel';
+import NotificationControlCenter from '../notifications/NotificationControlCenter';
 import { useCommunityMemberships, useUserJoinedCommunities } from '../../services/communityService';
 import type { JoinedCommunityRecord } from '../../services/communityService';
 import { mockCommunities } from '../../pages/Communities';
@@ -2818,9 +2819,14 @@ const RightSidebar: React.FC<RightSidebarProps> = ({ variant, ...props }) => {
                 return <UploadsSidebar setUploadTriggerTarget={props.setUploadTriggerTarget || (() => {})} />;
             case 'profile':
                 return <PeopleSearchPanel mode="sidebar" />;
+            case 'notifications':
+                return <NotificationControlCenter mode="sidebar" />;
             default:
                 if (location.pathname.startsWith('/profile') || location.pathname.startsWith('/id/')) {
                     return <PeopleSearchPanel mode="sidebar" />;
+                }
+                if (location.pathname.startsWith('/notifications')) {
+                    return <NotificationControlCenter mode="sidebar" />;
                 }
                 return (
                      <aside className="hidden lg:block w-80 xl:w-[340px] flex-shrink-0 border-l border-zinc-800 bg-[#09090b] h-screen sticky top-0 py-6">

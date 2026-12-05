@@ -14,6 +14,51 @@ import {
 import type { InvoxNotification } from '../types';
 import type { QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 
+export type NotificationCategoryFilter = 'ALL' | 'MESSAGES' | 'TEAMS' | 'COLLABS' | 'CONNECTIONS';
+
+export const matchesNotificationCategory = (
+    notif: InvoxNotification,
+    category: NotificationCategoryFilter
+): boolean => {
+    if (category === 'ALL') return true;
+    const type = notif.type || '';
+    const targetType = notif.targetType;
+
+    if (category === 'MESSAGES') {
+        return type.includes('message') || targetType === 'message';
+    }
+    if (category === 'TEAMS') {
+        return type.includes('team') || targetType === 'team';
+    }
+    if (category === 'COLLABS') {
+        return type.includes('collab') || targetType === 'application' || targetType === 'collab';
+    }
+    if (category === 'CONNECTIONS') {
+        return type.includes('connection') || targetType === 'profile';
+    }
+    return true;
+};
+
+export const matchesNotificationSearch = (
+    notif: InvoxNotification,
+    rawQuery: string
+): boolean => {
+    const query = rawQuery.trim().toLowerCase();
+    if (!query) return true;
+
+    const haystacks = [
+        notif.actorName,
+        notif.actorUsername,
+        notif.title,
+        notif.body,
+        notif.message,
+    ];
+
+    return haystacks.some(
+        (field) => typeof field === 'string' && field.toLowerCase().includes(query)
+    );
+};
+
 interface NotificationContextType {
     unreadCount: number;
     readCount: number;
@@ -22,6 +67,12 @@ interface NotificationContextType {
     error: string | null;
     filter: 'all' | 'unread';
     setFilter: (filter: 'all' | 'unread') => void;
+    categoryFilter: NotificationCategoryFilter;
+    setCategoryFilter: (category: NotificationCategoryFilter) => void;
+    searchQuery: string;
+    debouncedSearchQuery: string;
+    setSearchQuery: (query: string) => void;
+    clearSearch: () => void;
     markAsRead: (notificationId: string) => Promise<void>;
     markAllAsRead: () => Promise<void>;
     deleteNotification: (notificationId: string) => Promise<void>;
@@ -45,9 +96,29 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const [loading, setLoading] = useState<boolean>(true);
     const [error, setError] = useState<string | null>(null);
     const [filter, setFilter] = useState<'all' | 'unread'>('all');
+    const [categoryFilter, setCategoryFilter] = useState<NotificationCategoryFilter>('ALL');
+    const [searchQuery, setSearchQuery] = useState<string>('');
+    const [debouncedSearchQuery, setDebouncedSearchQuery] = useState<string>('');
     const [lastDoc, setLastDoc] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
     const [hasMore, setHasMore] = useState<boolean>(false);
     const [loadingMore, setLoadingMore] = useState<boolean>(false);
+
+    // Debounce search input; clear immediately when emptied
+    useEffect(() => {
+        if (!searchQuery.trim()) {
+            setDebouncedSearchQuery('');
+            return;
+        }
+        const timer = window.setTimeout(() => {
+            setDebouncedSearchQuery(searchQuery);
+        }, 180);
+        return () => window.clearTimeout(timer);
+    }, [searchQuery]);
+
+    const clearSearch = useCallback(() => {
+        setSearchQuery('');
+        setDebouncedSearchQuery('');
+    }, []);
 
     // Prevent redundant auto-reconciliation writes while Firestore snapshots settle
     const autoReconcilingIdsRef = useRef<Set<string>>(new Set());
@@ -84,6 +155,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             setError(null);
             setHasMore(false);
             setLastDoc(null);
+            setSearchQuery('');
+            setDebouncedSearchQuery('');
+            setCategoryFilter('ALL');
             autoReconcilingIdsRef.current.clear();
             return;
         }
@@ -291,6 +365,12 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         error,
         filter,
         setFilter,
+        categoryFilter,
+        setCategoryFilter,
+        searchQuery,
+        debouncedSearchQuery,
+        setSearchQuery,
+        clearSearch,
         markAsRead,
         markAllAsRead,
         deleteNotification,
@@ -306,6 +386,10 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         loading,
         error,
         filter,
+        categoryFilter,
+        searchQuery,
+        debouncedSearchQuery,
+        clearSearch,
         markAsRead,
         markAllAsRead,
         deleteNotification,
