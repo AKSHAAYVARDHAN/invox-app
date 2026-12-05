@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useNotifications } from '../contexts/NotificationContext';
 import { formatRelativeTime } from '../utils/dateUtils';
@@ -8,21 +8,108 @@ import {
     ChatBubbleBottomCenterTextIcon,
     UsersIcon,
     BriefcaseIcon,
-    ProfileIcon,
     CheckIcon,
     TrashIcon,
     GlobeAltIcon,
-    SparklesIcon,
-    ArrowLeftIcon,
-    ArrowUpIcon,
 } from '../components/ui/Icons';
 import type { InvoxNotification } from '../types';
+
+/**
+ * Resolves the exact INVOX destination route for a notification, properly distinguishing
+ * Hub Comrades, Hub Crews, Spotlight Inbox, Spotlight Teams, Collabs, and Profiles.
+ */
+export const resolveNotificationRoute = (notif: InvoxNotification): string => {
+    const type = notif.type || '';
+    const targetType = notif.targetType;
+    const meta = notif.metadata || {};
+
+    // 1. Team & Crew notifications (check BEFORE message_direct because Hub Crew messages use type: 'message_direct' + targetType: 'team')
+    const isTeamEvent =
+        targetType === 'team' ||
+        type === 'message_team' ||
+        type === 'team_invite_received' ||
+        type === 'team_member_joined' ||
+        type === 'team_invite_accepted' ||
+        type === 'team_join_request' ||
+        type === 'team_join_approved' ||
+        type === 'team_join_rejected' ||
+        Boolean(meta.teamId && !meta.conversationId);
+
+    if (isTeamEvent) {
+        const teamId = String(meta.teamId || notif.targetId || '').trim();
+        const inviteToken = String(meta.inviteToken || '').trim();
+        const isHubCrew =
+            meta.environment === 'hub' ||
+            meta.scope === 'hub_crews' ||
+            teamId.startsWith('crew_');
+
+        if (isHubCrew) {
+            if (teamId && inviteToken) {
+                return `/hub?view=crew&crewId=${encodeURIComponent(teamId)}&invite=${encodeURIComponent(inviteToken)}`;
+            }
+            if (teamId) {
+                return `/hub?view=crew&crewId=${encodeURIComponent(teamId)}`;
+            }
+            return '/hub?view=crew';
+        }
+
+        if (type === 'team_invite_received' && teamId && inviteToken) {
+            return `/spotlight?tab=Collabs&collabView=teams&teamId=${encodeURIComponent(teamId)}&invite=${encodeURIComponent(inviteToken)}`;
+        }
+        if (teamId) {
+            return `/spotlight?tab=Collabs&collabView=teams&teamId=${encodeURIComponent(teamId)}`;
+        }
+        return '/spotlight?tab=Collabs&collabView=teams';
+    }
+
+    // 2. Direct / Comrades / Collab inbox messages
+    if (targetType === 'message' || type === 'message_direct' || type === 'collab_message') {
+        const convId = String(meta.conversationId || notif.targetId || '').trim();
+        const isHubComrade =
+            meta.environment === 'hub' ||
+            meta.scope === 'hub_comrades' ||
+            convId.startsWith('hub_comrade_') ||
+            convId.startsWith('direct_');
+
+        if (isHubComrade) {
+            return convId
+                ? `/hub?view=comrades&conversationId=${encodeURIComponent(convId)}`
+                : '/hub?view=comrades';
+        }
+
+        return convId
+            ? `/spotlight?tab=Collabs&collabView=messages&conversationId=${encodeURIComponent(convId)}`
+            : '/spotlight?tab=Collabs&collabView=messages';
+    }
+
+    // 3. Collaboration applications
+    if (type === 'collab_application') {
+        return '/spotlight?tab=Collabs&collabView=applications';
+    }
+
+    if (type === 'collab_accepted' || type === 'collab_declined') {
+        return '/applications';
+    }
+
+    // 4. Connections & Profiles
+    if (targetType === 'profile' || type === 'connection_request' || type === 'connection_accepted') {
+        const targetUid = String(meta.userId || notif.actorId || notif.targetId || '').trim();
+        return targetUid ? `/profile/${encodeURIComponent(targetUid)}` : '/profile';
+    }
+
+    if (meta.url) {
+        return String(meta.url);
+    }
+
+    return '/explore';
+};
 
 export const NotificationsPage: React.FC = () => {
     const navigate = useNavigate();
     const {
         notifications,
         unreadCount,
+        readCount,
         loading,
         error,
         filter,
@@ -39,8 +126,26 @@ export const NotificationsPage: React.FC = () => {
 
     const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'MESSAGES' | 'TEAMS' | 'COLLABS' | 'CONNECTIONS'>('ALL');
     const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+    const [isMarkingAll, setIsMarkingAll] = useState<boolean>(false);
+    const [confirmClearRead, setConfirmClearRead] = useState<boolean>(false);
+    const [isClearingRead, setIsClearingRead] = useState<boolean>(false);
+    const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-    // Filter notifications by category in memory
+    // Auto-dismiss transient confirmation status banner
+    useEffect(() => {
+        if (!statusMessage) return;
+        const timer = setTimeout(() => setStatusMessage(null), 3200);
+        return () => clearTimeout(timer);
+    }, [statusMessage]);
+
+    // Cancel clear-read confirmation automatically if read count drops to 0
+    useEffect(() => {
+        if (readCount === 0 && confirmClearRead) {
+            setConfirmClearRead(false);
+        }
+    }, [readCount, confirmClearRead]);
+
+    // Filter notifications by tab and category in memory (zero re-subscription flicker)
     const displayedNotifications = useMemo(() => {
         let list = notifications;
 
@@ -69,110 +174,70 @@ export const NotificationsPage: React.FC = () => {
         return list;
     }, [notifications, filter, categoryFilter]);
 
-    // Handle clicking a notification to mark as read and navigate
+    // Handle clicking a notification to mark as read and navigate cleanly to its source event
     const handleNotificationClick = async (notif: InvoxNotification, e?: React.MouseEvent) => {
         if (e) {
             e.preventDefault();
         }
 
-        // 1. Mark as read immediately
         if (!notif.read) {
             markAsRead(notif.id).catch(() => {});
         }
 
-        // 2. Navigate based on target type and metadata
-        const type = notif.type;
-        const targetType = notif.targetType;
-        const meta = notif.metadata || {};
+        const destination = resolveNotificationRoute(notif);
+        navigate(destination);
+    };
 
-        if (targetType === 'message' || type === 'message_direct' || type === 'collab_message') {
-            const convId = meta.conversationId || notif.targetId;
-            if (convId) {
-                navigate(`/spotlight?tab=Collabs&collabView=messages&conversationId=${encodeURIComponent(convId)}`);
-                return;
+    const handleMarkAllAsRead = async () => {
+        if (isMarkingAll || unreadCount === 0) return;
+        setIsMarkingAll(true);
+        try {
+            await markAllAsRead();
+            setStatusMessage('All notifications marked as read.');
+        } finally {
+            setIsMarkingAll(false);
+        }
+    };
+
+    const handleConfirmClearRead = async () => {
+        if (isClearingRead || readCount === 0) return;
+        setIsClearingRead(true);
+        try {
+            const cleared = await clearAllRead();
+            setConfirmClearRead(false);
+            if (cleared > 0) {
+                setStatusMessage(`Cleared ${cleared} read ${cleared === 1 ? 'notification' : 'notifications'}. Unread signals preserved.`);
             }
-            navigate('/spotlight?tab=Collabs&collabView=messages');
-            return;
+        } finally {
+            setIsClearingRead(false);
         }
-
-        if (type === 'team_invite_received') {
-            const teamId = meta.teamId || notif.targetId;
-            const inviteToken = meta.inviteToken || '';
-            if (teamId && inviteToken) {
-                navigate(`/spotlight?tab=Collabs&collabView=teams&teamId=${encodeURIComponent(teamId)}&invite=${encodeURIComponent(inviteToken)}`);
-                return;
-            }
-            if (teamId) {
-                navigate(`/spotlight?tab=Collabs&collabView=teams&teamId=${encodeURIComponent(teamId)}`);
-                return;
-            }
-            navigate('/spotlight?tab=Collabs&collabView=teams');
-            return;
-        }
-
-        if (targetType === 'team' || type === 'message_team' || type === 'team_member_joined' || type === 'team_invite_accepted') {
-            const teamId = meta.teamId || notif.targetId;
-            if (teamId) {
-                navigate(`/spotlight?tab=Collabs&collabView=teams&teamId=${encodeURIComponent(teamId)}`);
-                return;
-            }
-            navigate('/spotlight?tab=Collabs&collabView=teams');
-            return;
-        }
-
-        if (type === 'collab_application') {
-            navigate('/spotlight?tab=Collabs&collabView=applications');
-            return;
-        }
-
-        if (type === 'collab_accepted' || type === 'collab_declined') {
-            navigate('/applications');
-            return;
-        }
-
-        if (targetType === 'profile' || type === 'connection_request' || type === 'connection_accepted') {
-            const targetUid = meta.userId || notif.actorId || notif.targetId;
-            if (targetUid) {
-                navigate(`/profile/${encodeURIComponent(targetUid)}`);
-                return;
-            }
-            navigate('/profile');
-            return;
-        }
-
-        if (meta.url) {
-            navigate(meta.url);
-            return;
-        }
-
-        // Generic fallback to explore
-        navigate('/explore');
     };
 
     // Render type-specific icon and accent
-    const renderTypeIcon = (notif: InvoxNotification) => {
+    const renderTypeIcon = (notif: InvoxNotification, isUnread: boolean) => {
         const type = notif.type;
         const targetType = notif.targetType;
+        const dim = isUnread ? '' : 'opacity-70';
 
-        if (targetType === 'message' || type.includes('message')) {
+        if (targetType === 'team' || type.includes('team')) {
             return (
-                <div className="w-8 h-8 rounded-none bg-cyan-950/40 border border-cyan-800/80 text-cyan-400 flex items-center justify-center shrink-0">
-                    <ChatBubbleBottomCenterTextIcon className="w-4 h-4" />
+                <div className={`w-8 h-8 rounded-none bg-emerald-950/40 border border-emerald-800/80 text-emerald-400 flex items-center justify-center shrink-0 ${dim}`}>
+                    <UsersIcon className="w-4 h-4" />
                 </div>
             );
         }
 
-        if (targetType === 'team' || type.includes('team')) {
+        if (targetType === 'message' || type.includes('message')) {
             return (
-                <div className="w-8 h-8 rounded-none bg-emerald-950/40 border border-emerald-800/80 text-emerald-400 flex items-center justify-center shrink-0">
-                    <UsersIcon className="w-4 h-4" />
+                <div className={`w-8 h-8 rounded-none bg-cyan-950/40 border border-cyan-800/80 text-cyan-400 flex items-center justify-center shrink-0 ${dim}`}>
+                    <ChatBubbleBottomCenterTextIcon className="w-4 h-4" />
                 </div>
             );
         }
 
         if (type.includes('collab') || targetType === 'application') {
             return (
-                <div className="w-8 h-8 rounded-none bg-amber-950/40 border border-amber-800/80 text-amber-400 flex items-center justify-center shrink-0">
+                <div className={`w-8 h-8 rounded-none bg-amber-950/40 border border-amber-800/80 text-amber-400 flex items-center justify-center shrink-0 ${dim}`}>
                     <BriefcaseIcon className="w-4 h-4" />
                 </div>
             );
@@ -180,14 +245,14 @@ export const NotificationsPage: React.FC = () => {
 
         if (type.includes('connection') || targetType === 'profile') {
             return (
-                <div className="w-8 h-8 rounded-none bg-purple-950/40 border border-purple-800/80 text-purple-400 flex items-center justify-center shrink-0">
+                <div className={`w-8 h-8 rounded-none bg-purple-950/40 border border-purple-800/80 text-purple-400 flex items-center justify-center shrink-0 ${dim}`}>
                     <GlobeAltIcon className="w-4 h-4" />
                 </div>
             );
         }
 
         return (
-            <div className="w-8 h-8 rounded-none bg-zinc-900 border border-zinc-700 text-zinc-400 flex items-center justify-center shrink-0">
+            <div className={`w-8 h-8 rounded-none bg-zinc-900 border border-zinc-700 text-zinc-400 flex items-center justify-center shrink-0 ${dim}`}>
                 <BellIcon className="w-4 h-4" />
             </div>
         );
@@ -197,9 +262,15 @@ export const NotificationsPage: React.FC = () => {
     const getActionLabel = (notif: InvoxNotification): string => {
         const type = notif.type;
         const targetType = notif.targetType;
+        const meta = notif.metadata || {};
 
+        if (targetType === 'team' || type.includes('team')) {
+            if (type === 'message_team' || type === 'message_direct') {
+                return meta.environment === 'hub' || meta.scope === 'hub_crews' ? 'OPEN CREW' : 'OPEN TEAM';
+            }
+            return 'VIEW TEAM';
+        }
         if (targetType === 'message' || type.includes('message')) return 'OPEN CHAT';
-        if (targetType === 'team' || type.includes('team')) return 'VIEW TEAM';
         if (type === 'collab_application') return 'VIEW APPS';
         if (type === 'collab_accepted' || type === 'collab_declined') return 'MY STATUS';
         if (type.includes('connection') || targetType === 'profile') return 'VIEW PROFILE';
@@ -207,13 +278,13 @@ export const NotificationsPage: React.FC = () => {
     };
 
     return (
-        <div className="font-mono text-zinc-200 space-y-6 pb-12 animate-fadeIn max-w-4xl mx-auto">
+        <div className="font-mono text-zinc-200 space-y-6 pb-12 max-w-4xl mx-auto">
             {/* Top Header */}
             <div className="bg-[#0c0c0e] border border-zinc-800/90 p-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
                     <div>
                         <div className="flex items-center gap-2 mb-1">
-                            <span className="w-2 h-2 bg-rose-500"></span>
+                            <span className={`w-2 h-2 ${unreadCount > 0 ? 'bg-rose-500' : 'bg-zinc-600'}`}></span>
                             <span className="text-[10px] text-zinc-500 uppercase tracking-widest">// TELEMETRY_FEED</span>
                         </div>
                         <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight uppercase flex items-center gap-3">
@@ -230,22 +301,45 @@ export const NotificationsPage: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-2">
                         {unreadCount > 0 && (
                             <button
-                                onClick={() => markAllAsRead()}
-                                className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-zinc-500 text-xs font-bold text-zinc-200 transition-colors flex items-center gap-1.5"
+                                onClick={handleMarkAllAsRead}
+                                disabled={isMarkingAll}
+                                className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-zinc-500 text-xs font-bold text-zinc-200 transition-colors flex items-center gap-1.5 disabled:opacity-50"
                                 title="Mark all notifications as read"
                             >
                                 <CheckIcon className="w-3.5 h-3.5 text-emerald-400" />
-                                <span>MARK ALL AS READ</span>
+                                <span>{isMarkingAll ? 'UPDATING...' : 'MARK ALL AS READ'}</span>
                             </button>
                         )}
-                        <button
-                            onClick={() => clearAllRead()}
-                            className="px-3 py-1.5 bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-400 hover:text-zinc-200 transition-colors flex items-center gap-1.5"
-                            title="Clear all read signals"
-                        >
-                            <TrashIcon className="w-3.5 h-3.5" />
-                            <span>CLEAR READ</span>
-                        </button>
+
+                        {confirmClearRead ? (
+                            <div className="flex items-center gap-1.5">
+                                <button
+                                    onClick={handleConfirmClearRead}
+                                    disabled={isClearingRead}
+                                    className="px-3 py-1.5 bg-rose-950/60 hover:bg-rose-900/70 border border-rose-700 text-xs font-bold text-rose-200 transition-colors disabled:opacity-50 tabular-nums"
+                                    title="Confirm removing read notifications (unread signals are preserved)"
+                                >
+                                    {isClearingRead ? 'CLEARING...' : `CONFIRM CLEAR (${readCount})`}
+                                </button>
+                                <button
+                                    onClick={() => setConfirmClearRead(false)}
+                                    disabled={isClearingRead}
+                                    className="px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
+                                >
+                                    CANCEL
+                                </button>
+                            </div>
+                        ) : (
+                            <button
+                                onClick={() => setConfirmClearRead(true)}
+                                disabled={readCount === 0}
+                                className="px-3 py-1.5 bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-400 hover:text-zinc-200 transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+                                title={readCount > 0 ? 'Clear all read signals (preserves unread)' : 'No read notifications to clear'}
+                            >
+                                <TrashIcon className="w-3.5 h-3.5" />
+                                <span>CLEAR READ</span>
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -261,7 +355,7 @@ export const NotificationsPage: React.FC = () => {
                                     : 'bg-zinc-950/60 text-zinc-400 border-zinc-800 hover:text-white hover:border-zinc-700'
                             }`}
                         >
-                            ALL ({notifications.length})
+                            ALL (<span className="tabular-nums">{notifications.length}</span>)
                         </button>
                         <button
                             onClick={() => setFilter('unread')}
@@ -279,7 +373,7 @@ export const NotificationsPage: React.FC = () => {
                         </button>
                     </div>
 
-                    {/* Category Filter Pills */}
+                    {/* Category Filter Tabs */}
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                         {(['ALL', 'MESSAGES', 'TEAMS', 'COLLABS', 'CONNECTIONS'] as const).map((cat) => (
                             <button
@@ -297,6 +391,19 @@ export const NotificationsPage: React.FC = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Subtle Action Feedback Banner */}
+            {statusMessage && (
+                <div className="bg-emerald-950/20 border border-emerald-800/60 px-4 py-2.5 text-xs text-emerald-300 flex items-center justify-between gap-3">
+                    <span>// {statusMessage}</span>
+                    <button
+                        onClick={() => setStatusMessage(null)}
+                        className="text-[10px] uppercase tracking-wider text-emerald-400/80 hover:text-emerald-200"
+                    >
+                        DISMISS
+                    </button>
+                </div>
+            )}
 
             {/* Error State */}
             {error && (
@@ -365,15 +472,16 @@ export const NotificationsPage: React.FC = () => {
                     {displayedNotifications.map((notif) => {
                         const isUnread = !notif.read;
                         const actionLabel = getActionLabel(notif);
+                        const isBusy = actionLoadingId === notif.id;
 
                         return (
                             <div
                                 key={notif.id}
                                 onClick={(e) => handleNotificationClick(notif, e)}
-                                className={`group relative bg-[#0c0c0e] border transition-all duration-150 p-4 cursor-pointer hover:border-zinc-600 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                                className={`group relative border transition-colors duration-150 p-4 cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
                                     isUnread
-                                        ? 'border-zinc-700 bg-zinc-900/30'
-                                        : 'border-zinc-800/80 hover:bg-zinc-900/20'
+                                        ? 'bg-zinc-900/45 border-zinc-700 hover:border-zinc-500'
+                                        : 'bg-[#0a0a0c] border-zinc-800/70 opacity-75 hover:opacity-100 hover:border-zinc-700'
                                 }`}
                             >
                                 {/* Left indicator bar for unread signals */}
@@ -390,7 +498,9 @@ export const NotificationsPage: React.FC = () => {
                                                 src={notif.actorAvatar}
                                                 onError={handleImageError}
                                                 alt={notif.actorName || 'Actor'}
-                                                className="w-9 h-9 object-cover border border-zinc-700"
+                                                className={`w-9 h-9 object-cover border ${
+                                                    isUnread ? 'border-zinc-600' : 'border-zinc-800 opacity-80'
+                                                }`}
                                             />
                                             {isUnread && (
                                                 <span className="absolute -top-1 -right-1 w-2 h-2 bg-rose-500 border border-black"></span>
@@ -398,7 +508,7 @@ export const NotificationsPage: React.FC = () => {
                                         </div>
                                     ) : (
                                         <div className="relative shrink-0">
-                                            {renderTypeIcon(notif)}
+                                            {renderTypeIcon(notif, isUnread)}
                                             {isUnread && (
                                                 <span className="absolute -top-1 -right-1 w-2 h-2 bg-rose-500 border border-black"></span>
                                             )}
@@ -407,21 +517,23 @@ export const NotificationsPage: React.FC = () => {
 
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-zinc-500 mb-0.5">
-                                            <span className="text-zinc-400 font-bold">
+                                            <span className={isUnread ? 'text-zinc-300 font-bold' : 'text-zinc-500 font-medium'}>
                                                 {notif.actorName ? `// ${notif.actorName.toUpperCase()}` : `// SIGNAL`}
                                             </span>
                                             <span>•</span>
                                             <span>{formatRelativeTime(notif.createdAt)}</span>
-                                            {isUnread && (
+                                            {isUnread ? (
                                                 <span className="text-rose-400 font-bold tracking-widest">[NEW]</span>
+                                            ) : (
+                                                <span className="text-zinc-600 tracking-widest">[READ]</span>
                                             )}
                                         </div>
 
-                                        <h3 className={`text-xs font-bold tracking-tight truncate ${isUnread ? 'text-white' : 'text-zinc-300'}`}>
+                                        <h3 className={`text-xs tracking-tight truncate ${isUnread ? 'font-bold text-white' : 'font-medium text-zinc-400'}`}>
                                             {notif.title}
                                         </h3>
 
-                                        <p className="text-xs text-zinc-400 mt-1 line-clamp-2 leading-relaxed break-words font-mono">
+                                        <p className={`text-xs mt-1 line-clamp-2 leading-relaxed break-words font-mono ${isUnread ? 'text-zinc-300' : 'text-zinc-500'}`}>
                                             {notif.body || notif.message}
                                         </p>
                                     </div>
@@ -435,7 +547,11 @@ export const NotificationsPage: React.FC = () => {
                                     {/* Contextual Action Button */}
                                     <button
                                         onClick={(e) => handleNotificationClick(notif, e)}
-                                        className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-zinc-500 text-[11px] font-bold text-white transition-colors uppercase tracking-wider"
+                                        className={`px-3 py-1.5 border text-[11px] font-bold transition-colors uppercase tracking-wider ${
+                                            isUnread
+                                                ? 'bg-zinc-900 hover:bg-zinc-800 border-zinc-600 hover:border-zinc-400 text-white'
+                                                : 'bg-zinc-950 hover:bg-zinc-900 border-zinc-800 hover:border-zinc-600 text-zinc-300 hover:text-white'
+                                        }`}
                                     >
                                         [{actionLabel} →]
                                     </button>
@@ -443,11 +559,17 @@ export const NotificationsPage: React.FC = () => {
                                     {/* Mark as read button */}
                                     {isUnread && (
                                         <button
+                                            disabled={isBusy}
                                             onClick={async (e) => {
                                                 e.stopPropagation();
-                                                await markAsRead(notif.id);
+                                                setActionLoadingId(notif.id);
+                                                try {
+                                                    await markAsRead(notif.id);
+                                                } finally {
+                                                    setActionLoadingId(null);
+                                                }
                                             }}
-                                            className="p-1.5 bg-zinc-900/60 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-emerald-400 transition-colors"
+                                            className="p-1.5 bg-zinc-900/60 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-emerald-400 transition-colors disabled:opacity-40"
                                             title="Mark as read"
                                             aria-label="Mark as read"
                                         >
@@ -455,15 +577,21 @@ export const NotificationsPage: React.FC = () => {
                                         </button>
                                     )}
 
-                                    {/* Dismiss / Delete button */}
+                                    {/* Dismiss / Delete button (only removes notification, never underlying event) */}
                                     <button
+                                        disabled={isBusy}
                                         onClick={async (e) => {
                                             e.stopPropagation();
-                                            await deleteNotification(notif.id);
+                                            setActionLoadingId(notif.id);
+                                            try {
+                                                await deleteNotification(notif.id);
+                                            } finally {
+                                                setActionLoadingId(null);
+                                            }
                                         }}
-                                        className="p-1.5 bg-zinc-900/60 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-500 hover:text-rose-400 transition-colors"
-                                        title="Dismiss notification"
-                                        aria-label="Dismiss notification"
+                                        className="p-1.5 bg-zinc-900/60 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-500 hover:text-rose-400 transition-colors disabled:opacity-40"
+                                        title="Delete notification"
+                                        aria-label="Delete notification"
                                     >
                                         <TrashIcon className="w-3.5 h-3.5" />
                                     </button>

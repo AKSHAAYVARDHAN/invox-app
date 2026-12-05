@@ -1,19 +1,22 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from './AuthContext';
 import {
     subscribeToUnreadNotificationCount,
     subscribeToUserNotifications,
     fetchNotificationsHistory,
     markNotificationAsRead as apiMarkAsRead,
+    markNotificationIdsAsRead as apiMarkIdsAsRead,
     markAllNotificationsAsRead as apiMarkAllAsRead,
     deleteNotification as apiDeleteNotification,
     clearReadNotifications as apiClearReadNotifications,
+    getMatchingActiveViewNotificationIds,
 } from '../services/notificationService';
 import type { InvoxNotification } from '../types';
 import type { QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 
 interface NotificationContextType {
     unreadCount: number;
+    readCount: number;
     notifications: InvoxNotification[];
     loading: boolean;
     error: string | null;
@@ -22,12 +25,14 @@ interface NotificationContextType {
     markAsRead: (notificationId: string) => Promise<void>;
     markAllAsRead: () => Promise<void>;
     deleteNotification: (notificationId: string) => Promise<void>;
-    clearAllRead: () => Promise<void>;
+    clearAllRead: () => Promise<number>;
     refresh: () => Promise<void>;
     loadMore: () => Promise<void>;
     hasMore: boolean;
     loadingMore: boolean;
 }
+
+const INITIAL_STREAM_LIMIT = 60;
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
 
@@ -43,6 +48,11 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const [lastDoc, setLastDoc] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
     const [hasMore, setHasMore] = useState<boolean>(false);
     const [loadingMore, setLoadingMore] = useState<boolean>(false);
+
+    // Prevent redundant auto-reconciliation writes while Firestore snapshots settle
+    const autoReconcilingIdsRef = useRef<Set<string>>(new Set());
+    const notificationsRef = useRef<InvoxNotification[]>([]);
+    notificationsRef.current = notifications;
 
     // 1. Real-time subscription to unread count for sidebar / header
     useEffect(() => {
@@ -66,12 +76,15 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         };
     }, [userId]);
 
-    // 2. Real-time subscription to notification items
+    // 2. Single persistent real-time subscription to user notifications (no re-subscribe flicker on tab switch)
     useEffect(() => {
         if (!userId) {
             setNotifications([]);
             setLoading(false);
             setError(null);
+            setHasMore(false);
+            setLastDoc(null);
+            autoReconcilingIdsRef.current.clear();
             return;
         }
 
@@ -80,12 +93,30 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
         const unsubscribe = subscribeToUserNotifications(
             userId,
-            { filter, limitCount: 40 },
+            { filter: 'all', limitCount: INITIAL_STREAM_LIMIT },
             (items) => {
                 setNotifications(items);
                 setLoading(false);
                 setError(null);
-                setHasMore(items.length >= 40);
+                setHasMore(items.length >= INITIAL_STREAM_LIMIT);
+
+                // Reconcile any late-arriving unread notifications for an already-open visible conversation/team
+                const isDocVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
+                if (isDocVisible) {
+                    const matchedIds = getMatchingActiveViewNotificationIds(items).filter(
+                        (id) => !autoReconcilingIdsRef.current.has(id)
+                    );
+                    if (matchedIds.length > 0) {
+                        matchedIds.forEach((id) => autoReconcilingIdsRef.current.add(id));
+                        apiMarkIdsAsRead(userId, matchedIds)
+                            .catch((err) => console.warn('[NOTIF_ACTIVE_VIEW_RECONCILE_WARN]', err))
+                            .finally(() => {
+                                setTimeout(() => {
+                                    matchedIds.forEach((id) => autoReconcilingIdsRef.current.delete(id));
+                                }, 2500);
+                            });
+                    }
+                }
             },
             (err) => {
                 console.error('[NOTIF_CONTEXT_SUB_ERROR]', err);
@@ -97,13 +128,16 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         return () => {
             unsubscribe();
         };
-    }, [userId, filter]);
+    }, [userId]);
 
-    // Mark single notification as read
+    // Mark single notification as read (only decrements optimistic count if actually unread)
     const markAsRead = useCallback(async (notificationId: string) => {
         if (!notificationId) return;
 
-        // Optimistic UI update
+        const target = notificationsRef.current.find((n) => n.id === notificationId);
+        if (target?.read) return;
+
+        setError(null);
         setNotifications((prev) =>
             prev.map((n) =>
                 n.id === notificationId
@@ -111,12 +145,23 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
                     : n
             )
         );
-        setUnreadCount((prev) => Math.max(0, prev - 1));
+        if (target && !target.read) {
+            setUnreadCount((prev) => Math.max(0, prev - 1));
+        }
 
         try {
             await apiMarkAsRead(notificationId);
         } catch (err) {
             console.error('[NOTIF_MARK_READ_FAILED]', err);
+            setError('Could not update notification read state. Please try again.');
+            if (target && !target.read) {
+                setNotifications((prev) =>
+                    prev.map((n) =>
+                        n.id === notificationId ? { ...n, read: false, readAt: null } : n
+                    )
+                );
+                setUnreadCount((prev) => prev + 1);
+            }
         }
     }, []);
 
@@ -124,9 +169,14 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const markAllAsRead = useCallback(async () => {
         if (!userId) return;
 
-        // Optimistic UI update
+        const previousNotifications = notificationsRef.current;
+        const hasAnyUnread = unreadCount > 0 || previousNotifications.some((n) => !n.read);
+        if (!hasAnyUnread) return;
+
+        setError(null);
+        const now = new Date();
         setNotifications((prev) =>
-            prev.map((n) => ({ ...n, read: true, readAt: new Date() }))
+            prev.map((n) => (n.read ? n : { ...n, read: true, readAt: now }))
         );
         setUnreadCount(0);
 
@@ -134,38 +184,55 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             await apiMarkAllAsRead(userId);
         } catch (err) {
             console.error('[NOTIF_MARK_ALL_FAILED]', err);
+            setError('Failed to mark all notifications as read. Please retry.');
+            setNotifications(previousNotifications);
         }
-    }, [userId]);
+    }, [userId, unreadCount]);
 
-    // Delete single notification
+    // Delete single notification (never deletes underlying message, conversation, or connection)
     const deleteNotification = useCallback(async (notificationId: string) => {
         if (!notificationId) return;
 
-        const target = notifications.find((n) => n.id === notificationId);
+        const previousNotifications = notificationsRef.current;
+        const target = previousNotifications.find((n) => n.id === notificationId);
+
+        setError(null);
         if (target && !target.read) {
             setUnreadCount((prev) => Math.max(0, prev - 1));
         }
 
-        // Optimistic removal
         setNotifications((prev) => prev.filter((n) => n.id !== notificationId));
 
         try {
             await apiDeleteNotification(notificationId);
         } catch (err) {
             console.error('[NOTIF_DELETE_FAILED]', err);
+            setError('Failed to delete notification. Please retry.');
+            setNotifications(previousNotifications);
+            if (target && !target.read) {
+                setUnreadCount((prev) => prev + 1);
+            }
         }
-    }, [notifications]);
+    }, []);
 
-    // Clear all read notifications
-    const clearAllRead = useCallback(async () => {
-        if (!userId) return;
+    // Clear all read notifications (preserves all unread notifications)
+    const clearAllRead = useCallback(async (): Promise<number> => {
+        if (!userId) return 0;
 
+        const previousNotifications = notificationsRef.current;
+        const localReadCount = previousNotifications.filter((n) => n.read).length;
+
+        setError(null);
         setNotifications((prev) => prev.filter((n) => !n.read));
 
         try {
             await apiClearReadNotifications(userId);
+            return localReadCount;
         } catch (err) {
             console.error('[NOTIF_CLEAR_READ_FAILED]', err);
+            setError('Failed to clear read notifications. Please retry.');
+            setNotifications(previousNotifications);
+            return 0;
         }
     }, [userId]);
 
@@ -175,7 +242,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setLoading(true);
         setError(null);
         try {
-            const res = await fetchNotificationsHistory(userId, filter, 30, null);
+            const res = await fetchNotificationsHistory(userId, 'all', INITIAL_STREAM_LIMIT, null);
             setNotifications(res.notifications);
             setLastDoc(res.lastDoc);
             setHasMore(res.hasMore);
@@ -184,7 +251,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         } finally {
             setLoading(false);
         }
-    }, [userId, filter]);
+    }, [userId]);
 
     // Load more history
     const loadMore = useCallback(async () => {
@@ -192,7 +259,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setLoadingMore(true);
 
         try {
-            const res = await fetchNotificationsHistory(userId, filter, 20, lastDoc);
+            const res = await fetchNotificationsHistory(userId, 'all', 25, lastDoc);
             if (res.notifications.length > 0) {
                 setNotifications((prev) => {
                     const existingIds = new Set(prev.map((n) => n.id));
@@ -209,10 +276,16 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         } finally {
             setLoadingMore(false);
         }
-    }, [userId, filter, hasMore, lastDoc, loadingMore]);
+    }, [userId, hasMore, lastDoc, loadingMore]);
+
+    const readCount = useMemo(
+        () => notifications.reduce((acc, n) => acc + (n.read ? 1 : 0), 0),
+        [notifications]
+    );
 
     const value = useMemo<NotificationContextType>(() => ({
         unreadCount,
+        readCount,
         notifications,
         loading,
         error,
@@ -228,6 +301,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         loadingMore,
     }), [
         unreadCount,
+        readCount,
         notifications,
         loading,
         error,

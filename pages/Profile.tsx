@@ -12,6 +12,7 @@ import { COLLECTIONS, updateDocument } from '../services/firestoreService';
 import { getFriendlyErrorMessage } from '../utils/errorHandler';
 import { updateUserAuthProfile, subscribeUserProfile } from '../services/authService';
 import { subscribeConnectionStatus, connectWithUser, disconnectFromUser, subscribeUserRelationships } from '../services/connectionService';
+import { syncNotificationsReadByEvent } from '../services/notificationService';
 import { ConnectionsListModal, type RelationshipTab } from '../components/profile/ConnectionsListModal';
 import { computeProfileCompletion } from './Settings';
 import type { InvoxUser } from '../types';
@@ -238,6 +239,24 @@ const ProfilePage = () => {
             unsub();
         };
     }, [isOwnProfile, resolvedUid, currentUser?.uid]);
+
+    // Event-aware sync: visiting a connected user's profile acknowledges connection_accepted notifications from them
+    useEffect(() => {
+        if (
+            isOwnProfile ||
+            !resolvedUid ||
+            !currentUser?.uid ||
+            !targetProfile ||
+            targetProfileUid !== resolvedUid
+        ) {
+            return;
+        }
+        syncNotificationsReadByEvent(currentUser.uid, {
+            kind: 'connection',
+            actorId: resolvedUid,
+            types: ['connection_accepted'],
+        }).catch(() => {});
+    }, [isOwnProfile, resolvedUid, currentUser?.uid, targetProfile, targetProfileUid]);
 
     const effectiveProfileUid = isOwnProfile ? currentUser?.uid : resolvedUid;
 

@@ -14,7 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { COLLECTIONS, sanitizeForFirestore } from './firestoreService';
-import { sendNotification } from './notificationService';
+import { sendNotification, syncNotificationsReadByEvent } from './notificationService';
 import type { InvoxUser, User } from '../types';
 
 export interface ConnectionStatus {
@@ -222,6 +222,13 @@ export const connectWithUser = async ({
                 targetId: currentUserId,
                 metadata: { userId: currentUserId },
             });
+
+            // Mark any unread connection_request notification from targetUserId as read
+            syncNotificationsReadByEvent(currentUserId, {
+                kind: 'connection',
+                actorId: targetUserId,
+                types: ['connection_request'],
+            }).catch(() => {});
         } else {
             await sendNotification({
                 recipientId: targetUserId,

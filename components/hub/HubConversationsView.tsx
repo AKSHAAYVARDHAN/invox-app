@@ -54,6 +54,11 @@ import {
     isUserAcceptedConnection,
     subscribeAcceptedConnectionUserIds
 } from '../../services/connectionService';
+import {
+    registerActiveNotificationView,
+    doesNotificationMatchEvent,
+    syncNotificationsReadByEvent,
+} from '../../services/notificationService';
 import type { InvoxUser } from '../../types';
 import {
     SparklesIcon,
@@ -134,8 +139,11 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
     const [comradeConvs, setComradeConvs] = useState<CollabConversation[]>([]);
     const [loadingComrades, setLoadingComrades] = useState<boolean>(true);
     const [comradeSearch, setComradeSearch] = useState<string>('');
-    const [selectedComradeId, setSelectedComradeId] = useState<string | null>(null);
+    const [selectedComradeId, setSelectedComradeId] = useState<string | null>(
+        () => searchParams.get('conversationId') || null
+    );
     const [comradeMessages, setComradeMessages] = useState<CollabChatMessage[]>([]);
+    const [loadedComradeMsgsForId, setLoadedComradeMsgsForId] = useState<string | null>(null);
     const [loadingComradeMsgs, setLoadingComradeMsgs] = useState<boolean>(false);
     const [comradeInput, setComradeInput] = useState<string>('');
     const [sendingComrade, setSendingComrade] = useState<boolean>(false);
@@ -156,13 +164,33 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
     const [crews, setCrews] = useState<Team[]>([]);
     const [loadingCrews, setLoadingCrews] = useState<boolean>(true);
     const [crewSearch, setCrewSearch] = useState<string>('');
-    const [selectedCrewId, setSelectedCrewId] = useState<string | null>(null);
+    const [selectedCrewId, setSelectedCrewId] = useState<string | null>(
+        () => searchParams.get('crewId') || null
+    );
     const [activeCrew, setActiveCrew] = useState<Team | null>(null);
     const [crewMembers, setCrewMembers] = useState<TeamMember[]>([]);
     const [crewMessages, setCrewMessages] = useState<TeamMessage[]>([]);
+    const [loadedCrewMsgsForId, setLoadedCrewMsgsForId] = useState<string | null>(null);
     const [loadingCrewMsgs, setLoadingCrewMsgs] = useState<boolean>(false);
     const [crewInput, setCrewInput] = useState<string>('');
     const [sendingCrew, setSendingCrew] = useState<boolean>(false);
+
+    // Track browser tab visibility so background tabs never prematurely mark notifications read
+    const [isTabVisible, setIsTabVisible] = useState<boolean>(
+        () => typeof document === 'undefined' || document.visibilityState === 'visible'
+    );
+
+    useEffect(() => {
+        const handleVisibilityChange = () => {
+            setIsTabVisible(document.visibilityState === 'visible');
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        window.addEventListener('focus', handleVisibilityChange);
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            window.removeEventListener('focus', handleVisibilityChange);
+        };
+    }, []);
 
     // Modals & Panels for Crew
     const [showCreateCrewModal, setShowCreateCrewModal] = useState<boolean>(false);
@@ -376,8 +404,8 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
                 setComradeConvs(directs);
                 setLoadingComrades(false);
 
-                // Auto-select first if none selected and on desktop
-                if (!selectedComradeId && directs.length > 0 && window.innerWidth >= 768) {
+                // Auto-select first if none selected and on desktop (skip when deep-linking via URL)
+                if (!selectedComradeId && !searchParams.get('conversationId') && directs.length > 0 && window.innerWidth >= 768) {
                     setSelectedComradeId(directs[0].id);
                 }
             },
@@ -394,18 +422,20 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
     useEffect(() => {
         if (!selectedComradeId) {
             setComradeMessages([]);
+            setLoadedComradeMsgsForId(null);
+            setLoadingComradeMsgs(false);
             return;
         }
 
+        const activeId = selectedComradeId;
         setLoadingComradeMsgs(true);
-        if (currentUser?.uid) {
-            markConversationAsRead(selectedComradeId, currentUser.uid).catch(() => {});
-        }
+        setLoadedComradeMsgsForId(null);
 
         const unsub = subscribeToConversationMessages(
-            selectedComradeId,
+            activeId,
             (msgs) => {
                 setComradeMessages(msgs);
+                setLoadedComradeMsgsForId(activeId);
                 setLoadingComradeMsgs(false);
                 setTimeout(() => {
                     if (comradeTimelineRef.current) {
@@ -421,6 +451,48 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
 
         return () => unsub();
     }, [selectedComradeId, currentUser?.uid]);
+
+    // Event-aware read-state synchronization for visible Comrades conversation (Paths A, B, C, D)
+    useEffect(() => {
+        if (
+            activeSection !== 'comrades' ||
+            !selectedComradeId ||
+            !currentUser?.uid ||
+            !isTabVisible ||
+            loadingComradeMsgs ||
+            loadedComradeMsgsForId !== selectedComradeId
+        ) {
+            return;
+        }
+
+        const seenMessageIds = comradeMessages.map((m) => m.id);
+        markConversationAsRead(selectedComradeId, currentUser.uid, {
+            seenMessageIds,
+            allMessagesSeen: true,
+        }).catch(() => {});
+
+        const unregisterView = registerActiveNotificationView(
+            `hub_comrade:${selectedComradeId}`,
+            (notif) =>
+                doesNotificationMatchEvent(notif, {
+                    kind: 'conversation_messages',
+                    conversationId: selectedComradeId,
+                    allMessagesSeen: true,
+                })
+        );
+
+        return () => {
+            unregisterView();
+        };
+    }, [
+        activeSection,
+        selectedComradeId,
+        currentUser?.uid,
+        isTabVisible,
+        loadingComradeMsgs,
+        loadedComradeMsgsForId,
+        comradeMessages,
+    ]);
 
     // ----------------------------------------------------
     // CREW Subscriptions (Hub Crews only, Spotlight teams excluded)
@@ -439,8 +511,8 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
                 setCrews(teamList);
                 setLoadingCrews(false);
 
-                // Auto-select first crew if none selected on desktop
-                if (!selectedCrewId && teamList.length > 0 && window.innerWidth >= 768) {
+                // Auto-select first crew if none selected on desktop (skip when deep-linking via URL)
+                if (!selectedCrewId && !searchParams.get('crewId') && teamList.length > 0 && window.innerWidth >= 768) {
                     setSelectedCrewId(teamList[0].id);
                 }
             },
@@ -459,28 +531,30 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
             setActiveCrew(null);
             setCrewMembers([]);
             setCrewMessages([]);
+            setLoadedCrewMsgsForId(null);
+            setLoadingCrewMsgs(false);
             setCrewInvitations([]);
             setCrewJoinRequests([]);
             return;
         }
 
-        const unsubTeam = subscribeToTeam(selectedCrewId, (team) => {
+        const activeId = selectedCrewId;
+        const unsubTeam = subscribeToTeam(activeId, (team) => {
             setActiveCrew(team);
         });
 
-        const unsubMembers = subscribeToTeamMembers(selectedCrewId, (mems) => {
+        const unsubMembers = subscribeToTeamMembers(activeId, (mems) => {
             setCrewMembers(mems);
         });
 
         setLoadingCrewMsgs(true);
-        if (currentUser?.uid) {
-            markTeamAsRead(selectedCrewId, currentUser.uid).catch(() => {});
-        }
+        setLoadedCrewMsgsForId(null);
 
         const unsubMsgs = subscribeToTeamMessages(
-            selectedCrewId,
+            activeId,
             (msgs) => {
                 setCrewMessages(msgs);
+                setLoadedCrewMsgsForId(activeId);
                 setLoadingCrewMsgs(false);
                 setTimeout(() => {
                     if (crewTimelineRef.current) {
@@ -496,14 +570,14 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
 
         // Real-time invitations for this crew
         const unsubInvs = subscribeToTeamInvitations(
-            selectedCrewId,
+            activeId,
             (invs) => setCrewInvitations(invs),
             (err) => console.warn('[SUBSCRIBE_CREW_INVITATIONS_WARN]', err)
         );
 
         // Real-time join requests for this crew (for admin/lead)
         const unsubReqs = subscribeToTeamJoinRequests(
-            selectedCrewId,
+            activeId,
             (reqs) => setCrewJoinRequests(reqs),
             (err) => console.warn('[SUBSCRIBE_CREW_JOIN_REQUESTS_WARN]', err)
         );
@@ -517,6 +591,55 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
         };
     }, [selectedCrewId, currentUser?.uid]);
 
+    // Event-aware read-state synchronization for visible Hub Crew conversation
+    useEffect(() => {
+        if (
+            activeSection !== 'crew' ||
+            !selectedCrewId ||
+            !currentUser?.uid ||
+            !isTabVisible ||
+            loadingCrewMsgs ||
+            loadedCrewMsgsForId !== selectedCrewId
+        ) {
+            return;
+        }
+
+        const seenMessageIds = crewMessages.map((m) => m.id);
+        markTeamAsRead(selectedCrewId, currentUser.uid, {
+            seenMessageIds,
+            allMessagesSeen: true,
+        }).catch(() => {});
+
+        // Also acknowledge approval/join notifications once the crew workspace is opened
+        syncNotificationsReadByEvent(currentUser.uid, {
+            kind: 'team_activity',
+            teamId: selectedCrewId,
+            types: ['team_join_approved', 'team_invite_accepted'],
+        }).catch(() => {});
+
+        const unregisterView = registerActiveNotificationView(
+            `hub_crew:${selectedCrewId}`,
+            (notif) =>
+                doesNotificationMatchEvent(notif, {
+                    kind: 'team_messages',
+                    teamId: selectedCrewId,
+                    allMessagesSeen: true,
+                })
+        );
+
+        return () => {
+            unregisterView();
+        };
+    }, [
+        activeSection,
+        selectedCrewId,
+        currentUser?.uid,
+        isTabVisible,
+        loadingCrewMsgs,
+        loadedCrewMsgsForId,
+        crewMessages,
+    ]);
+
     // Active invitation link for currently selected crew
     const activeCrewInvite = useMemo(() => {
         return crewInvitations.find((i) => i.status === 'active') || crewInvitations[0] || null;
@@ -527,13 +650,26 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
         return crewJoinRequests.filter((r) => r.status === 'PENDING');
     }, [crewJoinRequests]);
 
-    // Synchronize crewId from URL params if specified
+    // Synchronize conversationId and crewId from URL params if specified
+    const urlConversationId = searchParams.get('conversationId');
     const urlCrewId = searchParams.get('crewId');
     const urlInviteToken = searchParams.get('invite');
 
     useEffect(() => {
+        if (urlConversationId && urlConversationId !== selectedComradeId) {
+            setSelectedComradeId(urlConversationId);
+            if (activeSection !== 'comrades') {
+                handleSwitchSection('comrades');
+            }
+        }
+    }, [urlConversationId]);
+
+    useEffect(() => {
         if (urlCrewId && urlCrewId !== selectedCrewId) {
             setSelectedCrewId(urlCrewId);
+            if (activeSection !== 'crew') {
+                handleSwitchSection('crew');
+            }
         }
     }, [urlCrewId]);
 
@@ -1386,9 +1522,6 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
                                                 }}
                                                 onClick={() => {
                                                     setSelectedComradeId(convo.id);
-                                                    if (currentUser?.uid && unreadCount > 0) {
-                                                        markConversationAsRead(convo.id, currentUser.uid);
-                                                    }
                                                 }}
                                             />
                                         );

@@ -51,9 +51,10 @@ const HubPage = () => {
     // Check query params to keep stream or conversations view on refresh or direct links
     const queryView = searchParams.get('view') || searchParams.get('tab');
     const hasInviteParam = Boolean(searchParams.get('invite') || searchParams.get('crewId'));
+    const hasConversationParam = Boolean(searchParams.get('conversationId'));
     const effectiveHubView = queryView === 'stream' 
         ? 'stream' 
-        : (queryView === 'conversations' || queryView === 'comrades' || queryView === 'crew' || hasInviteParam || hubRightSidebarView === 'comrades' || hubRightSidebarView === 'crew') 
+        : (queryView === 'conversations' || queryView === 'comrades' || queryView === 'crew' || hasInviteParam || hasConversationParam || hubRightSidebarView === 'comrades' || hubRightSidebarView === 'crew') 
             ? 'conversations' 
             : hubView;
 
@@ -311,7 +312,11 @@ const HubPage = () => {
     }
 
     if (effectiveHubView === 'conversations') {
-        const activeSection = (hubRightSidebarView === 'crew' || queryView === 'crew' || hasInviteParam) ? 'crew' : 'comrades';
+        const activeSection: 'comrades' | 'crew' = (queryView === 'comrades' || hasConversationParam)
+            ? 'comrades'
+            : (queryView === 'crew' || hasInviteParam || hubRightSidebarView === 'crew')
+                ? 'crew'
+                : 'comrades';
         return (
             <HubConversationsView 
                 initialSection={activeSection}

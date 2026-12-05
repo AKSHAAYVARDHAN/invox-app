@@ -17,10 +17,11 @@ import {
     deleteDoc,
     limit,
     runTransaction,
+    writeBatch,
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { COLLECTIONS, sanitizeForFirestore } from './firestoreService';
-import { sendNotification } from './notificationService';
+import { sendNotification, syncNotificationsReadByEvent } from './notificationService';
 import type { InvoxUser, Post, Project, User, CollabApplication, TeamJoinPolicy, TeamJoinRequestStatus, TeamJoinRequest } from '../types';
 
 export type { TeamJoinPolicy, TeamJoinRequestStatus, TeamJoinRequest };
@@ -647,7 +648,7 @@ export const sendTeamMessage = async ({
 
     // 1. Add message doc with environment and scope
     const msgsRef = collection(db, COLLECTIONS.teams, teamId, 'messages');
-    await addDoc(msgsRef, sanitizeForFirestore({
+    const msgDocRef = await addDoc(msgsRef, sanitizeForFirestore({
         teamId,
         senderId,
         senderName,
@@ -695,8 +696,10 @@ export const sendTeamMessage = async ({
                     targetId: teamId,
                     metadata: {
                         teamId,
+                        messageId: msgDocRef.id,
                         projectId: teamData.projectId,
                         environment,
+                        scope,
                     },
                 }).catch(() => {});
             }
@@ -706,10 +709,20 @@ export const sendTeamMessage = async ({
     }
 };
 
+export interface MarkTeamReadOptions {
+    seenMessageIds?: string[] | ReadonlySet<string>;
+    allMessagesSeen?: boolean;
+}
+
 /**
- * Marks all messages in a team as read for the current user.
+ * Marks seen messages in a team/crew as read for the current user and
+ * synchronizes corresponding team/crew message notifications.
  */
-export const markTeamAsRead = async (teamId: string, userId: string): Promise<void> => {
+export const markTeamAsRead = async (
+    teamId: string,
+    userId: string,
+    options?: MarkTeamReadOptions
+): Promise<void> => {
     if (!teamId || !userId) return;
 
     try {
@@ -721,19 +734,46 @@ export const markTeamAsRead = async (teamId: string, userId: string): Promise<vo
         // Ignored if member doc update fails
     }
 
+    const seenSet: ReadonlySet<string> | null = options?.seenMessageIds
+        ? options.seenMessageIds instanceof Set
+            ? options.seenMessageIds
+            : new Set(options.seenMessageIds)
+        : null;
+
     try {
         const msgsRef = collection(db, COLLECTIONS.teams, teamId, 'messages');
         const snap = await getDocs(msgsRef);
-        for (const mDoc of snap.docs) {
-            const data = mDoc.data();
-            if (data.senderId !== userId && (!data.readBy || !data.readBy.includes(userId))) {
-                updateDoc(mDoc.ref, {
-                    readBy: arrayUnion(userId),
-                }).catch(() => {});
+        const docsToUpdate = snap.docs.filter((mDoc) => {
+            if (seenSet && seenSet.size > 0 && !seenSet.has(mDoc.id)) {
+                return false;
             }
+            const data = mDoc.data();
+            return data.senderId !== userId && (!data.readBy || !data.readBy.includes(userId));
+        });
+
+        for (let i = 0; i < docsToUpdate.length; i += 450) {
+            const batch = writeBatch(db);
+            const chunk = docsToUpdate.slice(i, i + 450);
+            for (const mDoc of chunk) {
+                batch.update(mDoc.ref, {
+                    readBy: arrayUnion(userId),
+                });
+            }
+            await batch.commit();
         }
     } catch (e) {
         console.warn('[MARK_TEAM_READ_MESSAGES_ERROR]', e);
+    }
+
+    try {
+        await syncNotificationsReadByEvent(userId, {
+            kind: 'team_messages',
+            teamId,
+            seenMessageIds: options?.seenMessageIds,
+            allMessagesSeen: options?.allMessagesSeen ?? true,
+        });
+    } catch (e) {
+        console.warn('[SYNC_TEAM_NOTIFS_ERROR]', e);
     }
 };
 
@@ -1872,6 +1912,14 @@ export const joinTeamViaInvitation = async ({
         }).catch((err) => console.warn('[JOIN_TEAM_NOTIF_WARN]', err));
     }
 
+    // Mark any unread team invitation notification for this user/team as read
+    syncNotificationsReadByEvent(user.uid, {
+        kind: 'team_activity',
+        teamId: team.id,
+        types: ['team_invite_received'],
+        inviteToken: token,
+    }).catch(() => {});
+
     return {
         status: 'joined',
         team: {
@@ -2561,6 +2609,14 @@ export const approveTeamJoinRequest = async ({
             teamId,
         },
     }).catch((err) => console.warn('[APPROVE_JOIN_REQUEST_NOTIF_WARN]', err));
+
+    // Synchronize the admin's corresponding team_join_request notification as read
+    syncNotificationsReadByEvent(adminUser.uid, {
+        kind: 'team_activity',
+        teamId,
+        types: ['team_join_request'],
+        actorId: requestId,
+    }).catch(() => {});
 };
 
 /**
@@ -2665,6 +2721,14 @@ export const rejectTeamJoinRequest = async ({
             teamId,
         },
     }).catch((err) => console.warn('[REJECT_JOIN_REQUEST_NOTIF_WARN]', err));
+
+    // Synchronize the admin's corresponding team_join_request notification as read
+    syncNotificationsReadByEvent(adminUser.uid, {
+        kind: 'team_activity',
+        teamId,
+        types: ['team_join_request'],
+        actorId: requestId,
+    }).catch(() => {});
 };
 
 /**

@@ -14,7 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { COLLECTIONS, sanitizeForFirestore } from './firestoreService';
-import { sendNotification } from './notificationService';
+import { sendNotification, syncNotificationsReadByEvent } from './notificationService';
 import type { CollabApplication, CollabApplicationStatus, CollabRole, InvoxUser, Project, User } from '../types';
 
 /**
@@ -351,6 +351,13 @@ export const acceptCollabApplication = async ({
     } catch (notifErr) {
         console.warn('[NOTIF_ACCEPTED_WARN]', notifErr);
     }
+
+    // Mark creator's unread collab_application notification for this application as read
+    syncNotificationsReadByEvent(application.creatorId, {
+        kind: 'collab_application',
+        applicationId: application.id,
+        types: ['collab_application'],
+    }).catch(() => {});
 };
 
 /**
@@ -384,6 +391,13 @@ export const declineCollabApplication = async (application: CollabApplication): 
     } catch (notifErr) {
         console.warn('[NOTIF_DECLINED_WARN]', notifErr);
     }
+
+    // Mark creator's unread collab_application notification for this application as read
+    syncNotificationsReadByEvent(application.creatorId, {
+        kind: 'collab_application',
+        applicationId: application.id,
+        types: ['collab_application'],
+    }).catch(() => {});
 };
 
 /**

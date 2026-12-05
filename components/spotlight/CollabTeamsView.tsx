@@ -40,6 +40,11 @@ import {
     type TeamJoinRequest,
 } from '../../services/teamService';
 import { subscribeToUserPosts } from '../../services/postService';
+import {
+    registerActiveNotificationView,
+    doesNotificationMatchEvent,
+    syncNotificationsReadByEvent,
+} from '../../services/notificationService';
 import { handleImageError } from '../utils/imageUtils';
 import {
     EllipsisVerticalIcon,
@@ -655,24 +660,41 @@ export const CollabTeamsView: React.FC<CollabTeamsViewProps> = ({
         };
     }, [selectedTeamId]);
 
-    // 7. Subscribe to messages of selected team & mark as read
+    const [loadedTeamMsgsForId, setLoadedTeamMsgsForId] = useState<string | null>(null);
+    const [isTabVisible, setIsTabVisible] = useState<boolean>(
+        () => typeof document === 'undefined' || document.visibilityState === 'visible'
+    );
+
+    useEffect(() => {
+        const handleVisibilityChange = () => {
+            setIsTabVisible(document.visibilityState === 'visible');
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        window.addEventListener('focus', handleVisibilityChange);
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            window.removeEventListener('focus', handleVisibilityChange);
+        };
+    }, []);
+
+    // 7. Subscribe to messages of selected team
     useEffect(() => {
         if (!selectedTeamId) {
             setMessages([]);
+            setLoadedTeamMsgsForId(null);
             setMessagesLoading(false);
             return;
         }
 
+        const activeId = selectedTeamId;
         setMessagesLoading(true);
+        setLoadedTeamMsgsForId(null);
         const unsubMsgs = subscribeToTeamMessages(
-            selectedTeamId,
+            activeId,
             (newMsgs) => {
                 setMessages(newMsgs);
+                setLoadedTeamMsgsForId(activeId);
                 setMessagesLoading(false);
-                // Mark team as read
-                if (currentUser?.uid) {
-                    markTeamAsRead(selectedTeamId, currentUser.uid);
-                }
             },
             (err) => {
                 console.warn('[SUBSCRIBE_TEAM_MESSAGES_ERROR]', err);
@@ -685,6 +707,52 @@ export const CollabTeamsView: React.FC<CollabTeamsViewProps> = ({
             unsubMsgs();
         };
     }, [selectedTeamId, currentUser?.uid]);
+
+    // 7b. Event-aware read-state synchronization when team messages are loaded and visible
+    useEffect(() => {
+        if (
+            !selectedTeamId ||
+            !currentUser?.uid ||
+            !isTabVisible ||
+            messagesLoading ||
+            loadedTeamMsgsForId !== selectedTeamId
+        ) {
+            return;
+        }
+
+        const seenMessageIds = messages.map((m) => m.id);
+        markTeamAsRead(selectedTeamId, currentUser.uid, {
+            seenMessageIds,
+            allMessagesSeen: true,
+        }).catch(() => {});
+
+        syncNotificationsReadByEvent(currentUser.uid, {
+            kind: 'team_activity',
+            teamId: selectedTeamId,
+            types: ['team_join_approved', 'team_invite_accepted'],
+        }).catch(() => {});
+
+        const unregisterView = registerActiveNotificationView(
+            `spotlight_team:${selectedTeamId}`,
+            (notif) =>
+                doesNotificationMatchEvent(notif, {
+                    kind: 'team_messages',
+                    teamId: selectedTeamId,
+                    allMessagesSeen: true,
+                })
+        );
+
+        return () => {
+            unregisterView();
+        };
+    }, [
+        selectedTeamId,
+        currentUser?.uid,
+        isTabVisible,
+        messagesLoading,
+        loadedTeamMsgsForId,
+        messages,
+    ]);
 
     // 8. Smart auto-scroll on new messages
     useEffect(() => {
@@ -864,9 +932,6 @@ export const CollabTeamsView: React.FC<CollabTeamsViewProps> = ({
         setSelectedTeamId(teamId || null);
         if (!teamId) {
             setIsExpanded(false);
-        }
-        if (currentUser?.uid && teamId) {
-            markTeamAsRead(teamId, currentUser.uid);
         }
         setSearchParams((prev) => {
             const next = new URLSearchParams(prev);

@@ -16,10 +16,11 @@ import {
     getDocs,
     deleteDoc,
     limit,
+    writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { COLLECTIONS, sanitizeForFirestore } from './firestoreService';
-import { sendNotification } from './notificationService';
+import { sendNotification, syncNotificationsReadByEvent } from './notificationService';
 import type { CollabApplication, InvoxUser, Post, User } from '../types';
 
 export interface CollabConversationParticipant {
@@ -575,7 +576,7 @@ export const sendCollabMessage = async ({
 
     // 1. Add individual message with environment and scope
     const msgsRef = collection(db, COLLECTIONS.messages, conversationId, 'messages');
-    await addDoc(msgsRef, sanitizeForFirestore({
+    const msgDocRef = await addDoc(msgsRef, sanitizeForFirestore({
         conversationId,
         senderId,
         senderName,
@@ -656,6 +657,9 @@ export const sendCollabMessage = async ({
                 targetId: conversationId,
                 metadata: {
                     conversationId,
+                    messageId: msgDocRef.id,
+                    environment,
+                    scope,
                 },
             });
         } catch (e) {
@@ -664,13 +668,21 @@ export const sendCollabMessage = async ({
     }
 };
 
+export interface MarkConversationReadOptions {
+    seenMessageIds?: string[] | ReadonlySet<string>;
+    allMessagesSeen?: boolean;
+}
+
 /**
  * Marks a conversation as read for a specific user.
- * Resets the user's unread counter, removes them from unreadBy, and marks messages as read.
+ * Resets the user's unread counter, removes them from unreadBy,
+ * marks seen incoming messages as read, and synchronizes corresponding
+ * message notifications in real time.
  */
 export const markConversationAsRead = async (
     conversationId: string,
-    userId: string
+    userId: string,
+    options?: MarkConversationReadOptions
 ): Promise<void> => {
     if (!conversationId || !userId) return;
     const convRef = doc(db, COLLECTIONS.messages, conversationId);
@@ -693,38 +705,50 @@ export const markConversationAsRead = async (
         }
     }
 
-    // Mark individual messages in this conversation as read
+    const seenSet: ReadonlySet<string> | null = options?.seenMessageIds
+        ? options.seenMessageIds instanceof Set
+            ? options.seenMessageIds
+            : new Set(options.seenMessageIds)
+        : null;
+
+    // Mark individual unread incoming messages in this conversation as read in safe batches
     try {
         const msgsRef = collection(db, COLLECTIONS.messages, conversationId, 'messages');
         const msgsSnap = await getDocs(msgsRef);
-        for (const msgDoc of msgsSnap.docs) {
+        const docsToUpdate = msgsSnap.docs.filter((msgDoc) => {
+            if (seenSet && seenSet.size > 0 && !seenSet.has(msgDoc.id)) {
+                return false;
+            }
             const data = msgDoc.data();
-            if (data.senderId !== userId && (data.read === false || !data.readBy?.includes(userId))) {
-                updateDoc(msgDoc.ref, {
+            return data.senderId !== userId && (data.read === false || !data.readBy?.includes(userId));
+        });
+
+        for (let i = 0; i < docsToUpdate.length; i += 450) {
+            const batch = writeBatch(db);
+            const chunk = docsToUpdate.slice(i, i + 450);
+            for (const msgDoc of chunk) {
+                batch.update(msgDoc.ref, {
                     read: true,
                     readAt: serverTimestamp(),
                     readBy: arrayUnion(userId),
-                }).catch(() => {});
+                });
             }
+            await batch.commit();
         }
     } catch (e) {
         console.warn('[MARK_MESSAGES_READ_ERROR]', e);
     }
 
-    // Also mark any unread notifications for this conversation as read
+    // Event-aware notification read-state synchronization for this conversation
     try {
-        const notifsQuery = query(
-            collection(db, COLLECTIONS.notifications),
-            where('recipientId', '==', userId),
-            where('conversationId', '==', conversationId),
-            where('read', '==', false)
-        );
-        const notifsSnap = await getDocs(notifsQuery);
-        for (const notifDoc of notifsSnap.docs) {
-            updateDoc(notifDoc.ref, { read: true }).catch(() => {});
-        }
-    } catch {
-        // notification update is non-blocking
+        await syncNotificationsReadByEvent(userId, {
+            kind: 'conversation_messages',
+            conversationId,
+            seenMessageIds: options?.seenMessageIds,
+            allMessagesSeen: options?.allMessagesSeen ?? true,
+        });
+    } catch (e) {
+        console.warn('[SYNC_CONVERSATION_NOTIFS_ERROR]', e);
     }
 };
 

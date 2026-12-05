@@ -15,6 +15,10 @@ import {
     type CollabChatMessage,
 } from '../../services/collabMessageService';
 import {
+    registerActiveNotificationView,
+    doesNotificationMatchEvent,
+} from '../../services/notificationService';
+import {
     EllipsisVerticalIcon,
     Maximize2Icon,
     Minimize2Icon,
@@ -57,7 +61,23 @@ export const CollabMessageBoardView: React.FC<CollabMessageBoardViewProps> = ({
 
     // Messages state for selected conversation
     const [messages, setMessages] = useState<CollabChatMessage[]>([]);
+    const [loadedConvMsgsForId, setLoadedConvMsgsForId] = useState<string | null>(null);
     const [messagesLoading, setMessagesLoading] = useState<boolean>(false);
+    const [isTabVisible, setIsTabVisible] = useState<boolean>(
+        () => typeof document === 'undefined' || document.visibilityState === 'visible'
+    );
+
+    useEffect(() => {
+        const handleVisibilityChange = () => {
+            setIsTabVisible(document.visibilityState === 'visible');
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        window.addEventListener('focus', handleVisibilityChange);
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            window.removeEventListener('focus', handleVisibilityChange);
+        };
+    }, []);
     const [inputText, setInputText] = useState<string>('');
     const [isSending, setIsSending] = useState<boolean>(false);
 
@@ -313,36 +333,25 @@ export const CollabMessageBoardView: React.FC<CollabMessageBoardViewProps> = ({
     // Find the currently selected conversation object
     const selectedConversation = activeList.find((c) => c.id === selectedConvId) || null;
 
-    // Automatically mark the currently viewed conversation as read
-    useEffect(() => {
-        if (!selectedConvId || !currentUser?.uid) return;
-        markConversationAsRead(selectedConvId, currentUser.uid);
-    }, [selectedConvId, currentUser?.uid]);
-
     // Subscribe to messages in the active conversation
     useEffect(() => {
         if (!selectedConvId) {
             setMessages([]);
+            setLoadedConvMsgsForId(null);
             setMessagesLoading(false);
             return;
         }
 
+        const activeId = selectedConvId;
         setMessagesLoading(true);
+        setLoadedConvMsgsForId(null);
+
         const unsubMessages = subscribeToConversationMessages(
-            selectedConvId,
+            activeId,
             (newMessages) => {
                 setMessages(newMessages);
+                setLoadedConvMsgsForId(activeId);
                 setMessagesLoading(false);
-                if (currentUser?.uid && newMessages.length > 0) {
-                    const hasUnreadIncoming = newMessages.some(
-                        (m) =>
-                            m.senderId !== currentUser.uid &&
-                            (!m.read || (Array.isArray(m.readBy) && !m.readBy.includes(currentUser.uid)))
-                    );
-                    if (hasUnreadIncoming) {
-                        markConversationAsRead(selectedConvId, currentUser.uid);
-                    }
-                }
             },
             (err) => {
                 console.error('[SUBSCRIBE_CONV_MESSAGES_ERROR]', err);
@@ -355,6 +364,46 @@ export const CollabMessageBoardView: React.FC<CollabMessageBoardViewProps> = ({
             unsubMessages();
         };
     }, [selectedConvId, currentUser?.uid]);
+
+    // Event-aware read-state synchronization when conversation messages are loaded and visible
+    useEffect(() => {
+        if (
+            !selectedConvId ||
+            !currentUser?.uid ||
+            !isTabVisible ||
+            messagesLoading ||
+            loadedConvMsgsForId !== selectedConvId
+        ) {
+            return;
+        }
+
+        const seenMessageIds = messages.map((m) => m.id);
+        markConversationAsRead(selectedConvId, currentUser.uid, {
+            seenMessageIds,
+            allMessagesSeen: true,
+        }).catch(() => {});
+
+        const unregisterView = registerActiveNotificationView(
+            `spotlight_conv:${selectedConvId}`,
+            (notif) =>
+                doesNotificationMatchEvent(notif, {
+                    kind: 'conversation_messages',
+                    conversationId: selectedConvId,
+                    allMessagesSeen: true,
+                })
+        );
+
+        return () => {
+            unregisterView();
+        };
+    }, [
+        selectedConvId,
+        currentUser?.uid,
+        isTabVisible,
+        messagesLoading,
+        loadedConvMsgsForId,
+        messages,
+    ]);
 
     // Handle scroll events on message timeline
     const handleTimelineScroll = () => {
@@ -705,9 +754,6 @@ export const CollabMessageBoardView: React.FC<CollabMessageBoardViewProps> = ({
                                             }}
                                             onClick={() => {
                                                 setSelectedConvId(convo.id);
-                                                if (currentUser?.uid && unreadCount > 0) {
-                                                    markConversationAsRead(convo.id, currentUser.uid);
-                                                }
                                                 setSearchParams((prev) => {
                                                     const next = new URLSearchParams(prev);
                                                     next.set('tab', 'Collabs');
