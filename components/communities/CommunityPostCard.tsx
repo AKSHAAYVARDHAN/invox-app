@@ -261,7 +261,7 @@ export const CommunityPostCard: React.FC<CommunityPostCardProps> = ({
                                 )}
                                 <span className="font-semibold text-zinc-300 hover:text-white">{post.author.name}</span>
                                 {post.author.isVerified && (
-                                    <CheckBadgeIcon className="w-3 h-3 text-emerald-400 flex-shrink-0" />
+                                    <CheckBadgeIcon className="w-3 h-3 text-blue-500 flex-shrink-0" checkClassName="text-white" />
                                 )}
                             </div>
                             <span className="text-zinc-700">•</span>

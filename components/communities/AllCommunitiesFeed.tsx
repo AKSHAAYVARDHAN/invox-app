@@ -405,15 +405,9 @@ export const AllCommunitiesFeed: React.FC<AllCommunitiesFeedProps> = ({
         <div className="space-y-4">
             {/* Header Section */}
             <div className="bg-[#0c0c0e] border border-zinc-800 p-4 sm:p-5">
-                <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                        <span className="font-mono text-[10px] text-zinc-500 uppercase tracking-widest block">
-                            // GLOBAL_COLLECTIVE_FEED
-                        </span>
-                        <span className="w-1.5 h-1.5 bg-emerald-400 inline-block animate-pulse"></span>
-                    </div>
+                <div className="space-y-1.5">
                     <h1 className="text-lg sm:text-xl font-bold font-mono uppercase text-white tracking-wide flex items-center gap-2.5">
-                        <GlobeAltIcon className="w-5 h-5 text-emerald-400" />
+                        <GlobeAltIcon className="w-5 h-5 text-zinc-400" />
                         <span>GLOBAL COLLECTIVE</span>
                     </h1>
                     <p className="text-xs font-mono text-zinc-400 leading-relaxed max-w-2xl">
@@ -467,7 +461,7 @@ export const AllCommunitiesFeed: React.FC<AllCommunitiesFeedProps> = ({
                             onClick={() => setSortMode('latest')}
                             className={`px-3 py-1.5 border uppercase tracking-wider transition-colors cursor-pointer ${
                                 sortMode === 'latest'
-                                    ? 'bg-zinc-900 border-emerald-500/50 text-white font-bold'
+                                    ? 'bg-zinc-900 border-zinc-600 text-white font-bold'
                                     : 'bg-black border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'
                             }`}
                         >
@@ -478,7 +472,7 @@ export const AllCommunitiesFeed: React.FC<AllCommunitiesFeedProps> = ({
                             onClick={() => setSortMode('popular')}
                             className={`px-3 py-1.5 border uppercase tracking-wider transition-colors cursor-pointer ${
                                 sortMode === 'popular'
-                                    ? 'bg-zinc-900 border-emerald-500/50 text-white font-bold'
+                                    ? 'bg-zinc-900 border-zinc-600 text-white font-bold'
                                     : 'bg-black border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'
                             }`}
                         >

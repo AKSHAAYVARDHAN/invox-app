@@ -2128,11 +2128,11 @@ const CommunitiesSidebar: React.FC<Pick<RightSidebarProps, 'communityFilters' | 
                                             }}
                                             className={`w-full flex items-center gap-2.5 text-left p-2.5 font-mono text-xs uppercase tracking-wider border transition-colors cursor-pointer ${
                                                 isGlobalCollectiveActive
-                                                    ? 'bg-zinc-900 border-emerald-500/50 text-white font-bold'
+                                                    ? 'bg-zinc-900 border-zinc-600 text-white font-bold'
                                                     : 'bg-black border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-600'
                                             }`}
                                         >
-                                            <GlobeAltIcon className={`w-4 h-4 ${isGlobalCollectiveActive ? 'text-emerald-400' : 'text-zinc-400'}`} />
+                                            <GlobeAltIcon className={`w-4 h-4 ${isGlobalCollectiveActive ? 'text-zinc-200' : 'text-zinc-400'}`} />
                                             <span>GLOBAL_COLLECTIVE</span>
                                         </button>
                                         <button

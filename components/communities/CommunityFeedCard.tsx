@@ -316,7 +316,7 @@ export const CommunityFeedCard: React.FC<CommunityFeedCardProps> = ({
                                 {post.author?.name || 'Invox Member'}
                             </button>
                             {post.author?.isVerified && (
-                                <CheckBadgeIcon className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                                <CheckBadgeIcon className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" checkClassName="text-white" />
                             )}
                             {post.author?.username && (
                                 <span className="text-[10px] text-zinc-500 font-mono">
@@ -493,7 +493,7 @@ export const CommunityFeedCard: React.FC<CommunityFeedCardProps> = ({
                             <button
                                 type="button"
                                 onClick={() => setIsExpanded(true)}
-                                className="font-mono text-xs uppercase font-bold text-emerald-400 hover:text-emerald-300 transition-colors ml-1 cursor-pointer focus:outline-none"
+                                className="font-mono text-xs uppercase font-bold text-zinc-200 hover:text-white transition-colors ml-1 cursor-pointer focus:outline-none"
                             >
                                 [SHOW MORE]
                             </button>
