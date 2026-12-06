@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePlatformConfig } from '../../contexts/PlatformConfigContext';
@@ -109,6 +109,7 @@ export const AdminPage: React.FC = () => {
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+    const mainScrollRef = useRef<HTMLDivElement | null>(null);
 
     // Keep draft in sync with live sections when not dirty
     useEffect(() => {
@@ -116,6 +117,13 @@ export const AdminPage: React.FC = () => {
             setDraftSections(sections);
         }
     }, [sections, hasUnsavedChanges]);
+
+    // Reset main scroll area to top when switching admin tabs
+    useEffect(() => {
+        if (mainScrollRef.current) {
+            mainScrollRef.current.scrollTop = 0;
+        }
+    }, [activeTab]);
 
     const handleToggleEnabled = (sectionId: SectionId) => {
         setDraftSections((prev) => ({
@@ -276,7 +284,7 @@ export const AdminPage: React.FC = () => {
     }, [draftSections, searchQuery]);
 
     return (
-        <div className="min-h-screen bg-[#080808] text-zinc-100 font-sans antialiased flex">
+        <div className="h-screen w-full bg-[#080808] text-zinc-100 font-sans antialiased flex overflow-hidden">
             {/* Mobile Sidebar Overlay */}
             {isMobileSidebarOpen && (
                 <div
@@ -287,7 +295,7 @@ export const AdminPage: React.FC = () => {
 
             {/* FULL-HEIGHT LEFT SIDEBAR */}
             <aside
-                className={`fixed top-0 left-0 h-full w-64 bg-[#080808] border-r border-zinc-800 z-50 flex flex-col justify-between p-4 transition-transform duration-200 ease-out lg:translate-x-0 ${
+                className={`fixed top-0 left-0 h-full w-64 bg-[#080808] border-r border-zinc-800 z-50 flex flex-col justify-between p-4 overflow-y-auto no-scrollbar transition-transform duration-200 ease-out lg:translate-x-0 ${
                     isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
                 }`}
             >
@@ -475,9 +483,12 @@ export const AdminPage: React.FC = () => {
             </aside>
 
             {/* MAIN CONTENT AREA */}
-            <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-screen">
+            <div
+                ref={mainScrollRef}
+                className="flex-1 min-w-0 lg:pl-64 flex flex-col h-full min-h-0 overflow-y-auto overscroll-y-contain"
+            >
                 {/* Top Mobile Bar */}
-                <header className="lg:hidden border-b border-zinc-800 bg-[#0c0c0e] px-4 py-3 flex items-center justify-between sticky top-0 z-30">
+                <header className="lg:hidden border-b border-zinc-800 bg-[#0c0c0e] px-4 py-3 flex items-center justify-between sticky top-0 z-30 shrink-0">
                     <div className="flex items-center gap-3">
                         <button
                             onClick={() => setIsMobileSidebarOpen(true)}
@@ -501,7 +512,7 @@ export const AdminPage: React.FC = () => {
 
                 {/* Status Message Bar */}
                 {statusMessage && (
-                    <div className="bg-[#0e0e12] border-b border-zinc-800 px-6 py-3 text-xs transition-all">
+                    <div className="bg-[#0e0e12] border-b border-zinc-800 px-6 py-3 text-xs transition-all shrink-0">
                         <div className="max-w-6xl flex items-center justify-between text-zinc-300">
                             <div className="flex items-center gap-2">
                                 <span className="w-1.5 h-1.5 bg-white"></span>
@@ -518,7 +529,7 @@ export const AdminPage: React.FC = () => {
                 )}
 
                 {/* Main Content Body */}
-                <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+                <main className="shrink-0 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-12">
                     {/* TAB 1: SECTIONS */}
                     {activeTab === 'sections' && (
                         <div className="space-y-6">
