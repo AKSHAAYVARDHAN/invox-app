@@ -37,6 +37,8 @@ import {
     approveTeamJoinRequest,
     rejectTeamJoinRequest,
     joinTeamViaInvitation,
+    joinDiscoverableCrew,
+    requestToJoinDiscoverableCrew,
     markTeamAsRead,
     createCrewGroup,
     addMemberToCrew,
@@ -174,6 +176,15 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
     const [loadingCrewMsgs, setLoadingCrewMsgs] = useState<boolean>(false);
     const [crewInput, setCrewInput] = useState<string>('');
     const [sendingCrew, setSendingCrew] = useState<boolean>(false);
+    const [discoveryJoinRequest, setDiscoveryJoinRequest] = useState<TeamJoinRequest | null>(null);
+    const [isSubmittingDiscoveryJoin, setIsSubmittingDiscoveryJoin] = useState<boolean>(false);
+    const [discoveryJoinFeedback, setDiscoveryJoinFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+    const isCurrentUserCrewMember = useMemo(() => {
+        if (!activeCrew || !currentUser?.uid) return false;
+        if (activeCrew.ownerId === currentUser.uid) return true;
+        return Array.isArray(activeCrew.memberIds) && activeCrew.memberIds.includes(currentUser.uid);
+    }, [activeCrew, currentUser?.uid]);
 
     // Track browser tab visibility so background tabs never prematurely mark notifications read
     const [isTabVisible, setIsTabVisible] = useState<boolean>(
@@ -525,8 +536,11 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
         return () => unsub();
     }, [currentUser?.uid]);
 
-    // Subscribe to selected Crew details, invitations, and join requests
+    // Subscribe to selected Crew details (public metadata)
     useEffect(() => {
+        setDiscoveryJoinFeedback(null);
+        setDiscoveryJoinRequest(null);
+
         if (!selectedCrewId) {
             setActiveCrew(null);
             setCrewMembers([]);
@@ -542,6 +556,40 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
         const unsubTeam = subscribeToTeam(activeId, (team) => {
             setActiveCrew(team);
         });
+
+        return () => {
+            unsubTeam();
+        };
+    }, [selectedCrewId]);
+
+    // Subscribe to member-only Crew subcollections ONLY when current user is a member
+    useEffect(() => {
+        if (!selectedCrewId || !activeCrew || activeCrew.id !== selectedCrewId) {
+            return;
+        }
+
+        if (!isCurrentUserCrewMember) {
+            setCrewMembers([]);
+            setCrewMessages([]);
+            setLoadedCrewMsgsForId(null);
+            setLoadingCrewMsgs(false);
+            setCrewInvitations([]);
+            setCrewJoinRequests([]);
+
+            let cancelled = false;
+            if (currentUser?.uid) {
+                getTeamJoinRequest(selectedCrewId, currentUser.uid)
+                    .then((req) => {
+                        if (!cancelled) setDiscoveryJoinRequest(req);
+                    })
+                    .catch(() => {});
+            }
+            return () => {
+                cancelled = true;
+            };
+        }
+
+        const activeId = selectedCrewId;
 
         const unsubMembers = subscribeToTeamMembers(activeId, (mems) => {
             setCrewMembers(mems);
@@ -583,13 +631,12 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
         );
 
         return () => {
-            unsubTeam();
             unsubMembers();
             unsubMsgs();
             unsubInvs();
             unsubReqs();
         };
-    }, [selectedCrewId, currentUser?.uid]);
+    }, [selectedCrewId, activeCrew?.id, currentUser?.uid, isCurrentUserCrewMember]);
 
     // Event-aware read-state synchronization for visible Hub Crew conversation
     useEffect(() => {
@@ -597,6 +644,7 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
             activeSection !== 'crew' ||
             !selectedCrewId ||
             !currentUser?.uid ||
+            !isCurrentUserCrewMember ||
             !isTabVisible ||
             loadingCrewMsgs ||
             loadedCrewMsgsForId !== selectedCrewId
@@ -2039,7 +2087,147 @@ export const HubConversationsView: React.FC<HubConversationsViewProps> = ({
                                 !selectedCrewId ? 'hidden md:flex' : 'flex'
                             }`}
                         >
-                            {activeCrew ? (
+                            {activeCrew && !isCurrentUserCrewMember ? (
+                                <div className="flex-1 flex flex-col bg-[#0c0c0e] h-full font-mono">
+                                    <ChatHeader
+                                        title={activeCrew.name}
+                                        subtitle={`${activeCrew.memberCount || activeCrew.memberIds?.length || 1} members • // Crew`}
+                                        avatarUrl={(activeCrew as Team & { avatarUrl?: string | null }).avatarUrl || activeCrew.ownerAvatar}
+                                        isTeam={true}
+                                        onBackMobile={() => setSelectedCrewId(null)}
+                                    />
+                                    <div className="flex-1 flex items-center justify-center p-6 sm:p-8 overflow-y-auto">
+                                        <div className="max-w-md w-full border border-zinc-800 bg-[#0b0b0d] p-6 sm:p-8 space-y-5 shadow-2xl">
+                                            <div className="flex items-center gap-3.5">
+                                                <div className="w-12 h-12 bg-zinc-900 border border-zinc-700 flex items-center justify-center flex-shrink-0 overflow-hidden text-zinc-300">
+                                                    {((activeCrew as Team & { avatarUrl?: string | null }).avatarUrl || activeCrew.ownerAvatar) ? (
+                                                        <img
+                                                            src={(activeCrew as Team & { avatarUrl?: string | null }).avatarUrl || activeCrew.ownerAvatar || ''}
+                                                            alt={activeCrew.name}
+                                                            onError={handleImageError}
+                                                            className="w-full h-full object-cover"
+                                                        />
+                                                    ) : (
+                                                        <ShieldCheckIcon className="w-6 h-6" />
+                                                    )}
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <div className="text-[10px] text-zinc-500 uppercase tracking-widest">
+                                                        // DISCOVERABLE CREW
+                                                    </div>
+                                                    <h3 className="text-base font-bold text-white uppercase tracking-wide truncate">
+                                                        {activeCrew.name}
+                                                    </h3>
+                                                </div>
+                                            </div>
+
+                                            {activeCrew.description && (
+                                                <p className="text-xs text-zinc-400 leading-relaxed">
+                                                    {activeCrew.description}
+                                                </p>
+                                            )}
+
+                                            <div className="flex items-center justify-between py-2.5 px-3 bg-zinc-950 border border-zinc-800/90 text-[11px] text-zinc-400">
+                                                <span>
+                                                    {activeCrew.memberCount || activeCrew.memberIds?.length || 1}{' '}
+                                                    {(activeCrew.memberCount || activeCrew.memberIds?.length || 1) === 1
+                                                        ? 'member'
+                                                        : 'members'}
+                                                </span>
+                                                <span className="uppercase tracking-wider text-zinc-300">
+                                                    {activeCrew.joinPolicy === 'approval_required'
+                                                        ? 'Approval Required'
+                                                        : 'Open Crew'}
+                                                </span>
+                                            </div>
+
+                                            {discoveryJoinFeedback && (
+                                                <div
+                                                    className={`p-2.5 border text-[11px] leading-relaxed ${
+                                                        discoveryJoinFeedback.type === 'error'
+                                                            ? 'border-red-900/70 bg-red-950/30 text-red-300'
+                                                            : 'border-zinc-700 bg-zinc-900 text-zinc-200'
+                                                    }`}
+                                                >
+                                                    {discoveryJoinFeedback.message}
+                                                </div>
+                                            )}
+
+                                            <div className="flex items-center gap-2.5 pt-1">
+                                                {discoveryJoinRequest?.status === 'PENDING' ? (
+                                                    <button
+                                                        type="button"
+                                                        disabled
+                                                        className="flex-1 py-2.5 px-4 bg-zinc-900 border border-zinc-700 text-zinc-400 text-xs font-bold uppercase tracking-wider cursor-not-allowed"
+                                                    >
+                                                        Request Pending
+                                                    </button>
+                                                ) : activeCrew.joinPolicy === 'approval_required' ? (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isSubmittingDiscoveryJoin || !currentUser}
+                                                        onClick={async () => {
+                                                            if (!currentUser || !activeCrew) return;
+                                                            setIsSubmittingDiscoveryJoin(true);
+                                                            setDiscoveryJoinFeedback(null);
+                                                            try {
+                                                                const req = await requestToJoinDiscoverableCrew({
+                                                                    teamId: activeCrew.id,
+                                                                    user: currentUser,
+                                                                    userProfile,
+                                                                });
+                                                                setDiscoveryJoinRequest(req);
+                                                                setDiscoveryJoinFeedback({
+                                                                    type: 'success',
+                                                                    message: 'Join request sent to the crew lead.',
+                                                                });
+                                                            } catch (err: any) {
+                                                                setDiscoveryJoinFeedback({
+                                                                    type: 'error',
+                                                                    message: err?.message || 'Unable to send join request right now.',
+                                                                });
+                                                            } finally {
+                                                                setIsSubmittingDiscoveryJoin(false);
+                                                            }
+                                                        }}
+                                                        className="flex-1 py-2.5 px-4 bg-white hover:bg-zinc-200 disabled:opacity-50 text-black text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                                                    >
+                                                        {isSubmittingDiscoveryJoin ? 'Sending...' : 'Request to Join'}
+                                                    </button>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isSubmittingDiscoveryJoin || !currentUser}
+                                                        onClick={async () => {
+                                                            if (!currentUser || !activeCrew) return;
+                                                            setIsSubmittingDiscoveryJoin(true);
+                                                            setDiscoveryJoinFeedback(null);
+                                                            try {
+                                                                const updated = await joinDiscoverableCrew({
+                                                                    teamId: activeCrew.id,
+                                                                    user: currentUser,
+                                                                    userProfile,
+                                                                });
+                                                                setActiveCrew(updated);
+                                                            } catch (err: any) {
+                                                                setDiscoveryJoinFeedback({
+                                                                    type: 'error',
+                                                                    message: err?.message || 'Unable to join this crew right now.',
+                                                                });
+                                                            } finally {
+                                                                setIsSubmittingDiscoveryJoin(false);
+                                                            }
+                                                        }}
+                                                        className="flex-1 py-2.5 px-4 bg-white hover:bg-zinc-200 disabled:opacity-50 text-black text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                                                    >
+                                                        {isSubmittingDiscoveryJoin ? 'Joining...' : 'Join Crew'}
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : activeCrew ? (
                                 <>
                                     {/* Active Crew Header */}
                                     <ChatHeader

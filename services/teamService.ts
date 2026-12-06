@@ -2866,3 +2866,185 @@ export const addMemberToCrew = async ({
     });
 };
 
+/**
+ * Joins an open discoverable Hub Crew directly as a signed-in user.
+ */
+export const joinDiscoverableCrew = async ({
+    teamId,
+    user,
+    userProfile,
+}: {
+    teamId: string;
+    user: User;
+    userProfile?: InvoxUser | null;
+}): Promise<Team> => {
+    if (!teamId || !user?.uid) {
+        throw new Error('Authentication required to join this crew.');
+    }
+
+    const teamRef = doc(db, COLLECTIONS.teams, teamId);
+    const teamSnap = await getDoc(teamRef);
+    if (!teamSnap.exists()) {
+        throw new Error('Crew not found.');
+    }
+
+    const teamData = { id: teamSnap.id, ...(teamSnap.data() as any) } as Team;
+    if (!isHubCrew(teamData)) {
+        throw new Error('This workspace cannot be joined directly from Hub discovery.');
+    }
+
+    if (teamData.joinPolicy === 'approval_required') {
+        throw new Error('This crew requires lead approval before joining.');
+    }
+
+    const alreadyMember =
+        teamData.ownerId === user.uid ||
+        (Array.isArray(teamData.memberIds) && teamData.memberIds.includes(user.uid));
+    if (alreadyMember) {
+        return teamData;
+    }
+
+    const displayName = userProfile?.displayName || user.displayName || 'Crew Member';
+    const username = userProfile?.username || user.email?.split('@')[0] || '';
+    const photoURL = userProfile?.photoURL || user.photoURL || null;
+
+    const memRef = doc(db, COLLECTIONS.teams, teamId, 'members', user.uid);
+    await setDoc(
+        memRef,
+        sanitizeForFirestore({
+            teamId,
+            userId: user.uid,
+            displayName,
+            username,
+            photoURL,
+            role: 'member',
+            projectRole: 'Crew Member',
+            joinedAt: serverTimestamp(),
+            lastReadAt: null,
+        })
+    );
+
+    await updateDoc(teamRef, {
+        memberIds: arrayUnion(user.uid),
+        memberCount: increment(1),
+        updatedAt: serverTimestamp(),
+    });
+
+    if (teamData.ownerId && teamData.ownerId !== user.uid) {
+        sendNotification({
+            recipientId: teamData.ownerId,
+            actorId: user.uid,
+            actorName: displayName,
+            actorAvatar: photoURL,
+            type: 'team_invite_accepted',
+            title: 'New Crew Member',
+            body: `${displayName} joined your crew "${teamData.name}".`,
+            targetType: 'team',
+            targetId: teamId,
+            metadata: {
+                teamId,
+                projectId: teamData.projectId || 'hub_crew',
+            },
+        }).catch(() => {});
+    }
+
+    return {
+        ...teamData,
+        memberIds: Array.from(new Set([...(teamData.memberIds || []), user.uid])),
+        memberCount: (teamData.memberCount || teamData.memberIds?.length || 1) + 1,
+    };
+};
+
+/**
+ * Submits a join request for an approval-required discoverable Hub Crew.
+ */
+export const requestToJoinDiscoverableCrew = async ({
+    teamId,
+    user,
+    userProfile,
+}: {
+    teamId: string;
+    user: User;
+    userProfile?: InvoxUser | null;
+}): Promise<TeamJoinRequest> => {
+    if (!teamId || !user?.uid) {
+        throw new Error('Authentication required to request crew access.');
+    }
+
+    const teamRef = doc(db, COLLECTIONS.teams, teamId);
+    const teamSnap = await getDoc(teamRef);
+    if (!teamSnap.exists()) {
+        throw new Error('Crew not found.');
+    }
+
+    const teamData = { id: teamSnap.id, ...(teamSnap.data() as any) } as Team;
+    if (!isHubCrew(teamData)) {
+        throw new Error('This workspace cannot be requested from Hub discovery.');
+    }
+
+    const alreadyMember =
+        teamData.ownerId === user.uid ||
+        (Array.isArray(teamData.memberIds) && teamData.memberIds.includes(user.uid));
+    if (alreadyMember) {
+        throw new Error('You are already an active member of this crew.');
+    }
+
+    const requestRef = doc(db, COLLECTIONS.teams, teamId, 'joinRequests', user.uid);
+    const existingSnap = await getDoc(requestRef);
+    if (existingSnap.exists()) {
+        const existingData = existingSnap.data() as TeamJoinRequest;
+        if (existingData.status === 'PENDING') {
+            return { id: user.uid, ...existingData };
+        }
+    }
+
+    const userName = userProfile?.displayName || user.displayName || 'Collaborator';
+    const userAvatar = userProfile?.photoURL || user.photoURL || null;
+
+    const requestData: Omit<TeamJoinRequest, 'id'> = {
+        teamId,
+        teamName: teamData.name,
+        projectId: teamData.projectId || 'hub_crew',
+        projectTitle: teamData.projectTitle || teamData.name,
+        userId: user.uid,
+        userName,
+        userUsername: userProfile?.username || user.email?.split('@')[0] || '',
+        userAvatar,
+        userEmail: user.email || null,
+        userBio: userProfile?.bio || '',
+        userSkills: userProfile?.skills || [],
+        inviteToken: 'hub_discovery',
+        status: 'PENDING',
+        requestedAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+    };
+
+    await setDoc(requestRef, sanitizeForFirestore(requestData));
+
+    if (teamData.ownerId && teamData.ownerId !== user.uid) {
+        sendNotification({
+            recipientId: teamData.ownerId,
+            actorId: user.uid,
+            actorName: userName,
+            actorAvatar: userAvatar,
+            type: 'team_join_request',
+            title: 'New Crew Join Request',
+            body: `${userName} requested to join crew "${teamData.name}".`,
+            targetType: 'team',
+            targetId: teamId,
+            metadata: {
+                teamId,
+                projectId: teamData.projectId || 'hub_crew',
+                requesterId: user.uid,
+            },
+        }).catch(() => {});
+    }
+
+    return {
+        id: user.uid,
+        ...requestData,
+    };
+};
+
+

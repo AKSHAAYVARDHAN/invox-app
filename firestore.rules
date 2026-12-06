@@ -1425,6 +1425,9 @@ service cloud.firestore {
       allow list: if signedIn() && (
         ('memberIds' in resource.data && uid() in resource.data.memberIds)
         || resource.data.ownerId == uid()
+        || (resource.data.scope == 'hub_crews'
+            && !('visibility' in resource.data && resource.data.visibility == 'private')
+            && !('isPrivate' in resource.data && resource.data.isPrivate == true))
         || isModerator()
       );
       allow create: if signedIn() && request.resource.data.ownerId == uid() && uid() in request.resource.data.memberIds;

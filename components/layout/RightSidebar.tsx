@@ -54,6 +54,7 @@ import { useCollabDashboardData } from '../spotlight/useCollabDashboardData';
 import SettingsSidebar from '../settings/SettingsSidebar';
 import PeopleSearchPanel from '../profile/peopleSearch/PeopleSearchPanel';
 import NotificationControlCenter from '../notifications/NotificationControlCenter';
+import { HubGlobalSearch } from '../hub/HubGlobalSearch';
 import { useCommunityMemberships, useUserJoinedCommunities } from '../../services/communityService';
 import type { JoinedCommunityRecord } from '../../services/communityService';
 import { mockCommunities } from '../../pages/Communities';
@@ -2468,13 +2469,25 @@ const HubSidebar: React.FC<Pick<RightSidebarProps, 'hubView' | 'setHubView' | 'h
     setSelectedHubConversation, 
     hubConversations 
 }) => {
+    const navigate = ReactRouterDOM.useNavigate();
+    const location = ReactRouterDOM.useLocation();
+
+    const clearHubQueryParamsIfNeeded = () => {
+        if (location.pathname === '/hub' && location.search) {
+            navigate('/hub', { replace: true });
+        }
+    };
+
     return (
         <aside className="hidden lg:block w-80 xl:w-[340px] flex-shrink-0 border-l border-zinc-800 bg-[#09090b] h-screen sticky top-0 py-6">
-            <div className="h-full flex flex-col gap-4 overflow-y-auto no-scrollbar">
+            <div className="h-full flex flex-col gap-4">
                 {hubView === 'stream' && (
-                    <div className="flex items-center gap-2 px-4">
+                    <div className="flex items-center gap-2 px-4 flex-shrink-0">
                         <button 
-                            onClick={() => setHubView && setHubView('welcome')} 
+                            onClick={() => {
+                                clearHubQueryParamsIfNeeded();
+                                if (setHubView) setHubView('welcome');
+                            }} 
                             className="p-1.5 border border-zinc-800 bg-[#0c0c0e] hover:border-zinc-600 text-zinc-400 hover:text-white transition-colors" 
                             aria-label="Back to Global Collective"
                         >
@@ -2484,103 +2497,105 @@ const HubSidebar: React.FC<Pick<RightSidebarProps, 'hubView' | 'setHubView' | 'h
                     </div>
                 )}
 
-                {/* Search Bar */}
-                <div className="relative px-4">
-                    <MagnifyingGlassIcon className="absolute left-7 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-                    <input 
-                        type="search" 
-                        placeholder="SEARCH_HUB..." 
-                        className="w-full bg-[#0c0c0e] border border-zinc-800 p-2.5 pl-9 font-mono text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-600 transition-colors" 
-                    />
-                </div>
+                {/* Global Hub Discovery Search */}
+                <HubGlobalSearch
+                    setHubView={setHubView}
+                    setHubRightSidebarView={setHubRightSidebarView}
+                    setSelectedHubConversation={setSelectedHubConversation}
+                />
 
-                {/* Card 1 — Stream */}
-                <div className="bg-[#0c0c0e] border border-zinc-800 p-4 mx-4">
-                    <div className="flex items-center justify-between mb-1.5">
-                        <h3 className="font-mono text-xs font-bold text-white uppercase tracking-wider">
-                            // STREAM
-                        </h3>
-                        {hubView === 'stream' && (
-                            <span className="w-1.5 h-1.5 bg-green-500"></span>
-                        )}
-                    </div>
-                    <p className="font-mono text-[11px] text-zinc-400 mb-3.5 leading-relaxed">
-                        Broadcast moments and share your latest loops.
-                    </p>
-                    <button
-                        onClick={() => {
-                            if (setHubView) setHubView('stream');
-                            if (setHubRightSidebarView) setHubRightSidebarView('main');
-                        }}
-                        className={`w-full flex items-center justify-between p-2.5 font-mono text-xs uppercase tracking-wider transition-all border ${
-                            hubView === 'stream'
-                                ? 'bg-[#18181d] text-white border-zinc-700 font-bold'
-                                : 'bg-black/60 text-zinc-300 border-zinc-800/90 hover:border-zinc-600 hover:text-white hover:bg-zinc-900/50'
-                        }`}
-                    >
-                        <div className="flex items-center gap-2.5">
-                            <SoundWaveIcon className="w-4 h-4 text-zinc-400" />
-                            <span className="font-bold">OPEN STREAM</span>
+                <div className="flex-1 flex flex-col gap-4 overflow-y-auto no-scrollbar">
+                    {/* Card 1 — Stream */}
+                    <div className="bg-[#0c0c0e] border border-zinc-800 p-4 mx-4">
+                        <div className="flex items-center justify-between mb-1.5">
+                            <h3 className="font-mono text-xs font-bold text-white uppercase tracking-wider">
+                                // STREAM
+                            </h3>
+                            {hubView === 'stream' && (
+                                <span className="w-1.5 h-1.5 bg-green-500"></span>
+                            )}
                         </div>
-                        <span className="font-mono text-zinc-400">→</span>
-                    </button>
-                </div>
-
-                {/* Card 2 — Converse */}
-                <div className="bg-[#0c0c0e] border border-zinc-800 p-4 mx-4">
-                    <div className="flex items-center justify-between mb-1.5">
-                        <h3 className="font-mono text-xs font-bold text-white uppercase tracking-wider">
-                            // CONVERSE
-                        </h3>
-                        {(hubView === 'conversations' || hubRightSidebarView === 'conversations' || hubRightSidebarView === 'comrades' || hubRightSidebarView === 'crew') && (
-                            <span className="w-1.5 h-1.5 bg-green-500"></span>
-                        )}
+                        <p className="font-mono text-[11px] text-zinc-400 mb-3.5 leading-relaxed">
+                            Broadcast moments and share your latest loops.
+                        </p>
+                        <button
+                            onClick={() => {
+                                clearHubQueryParamsIfNeeded();
+                                if (setHubView) setHubView('stream');
+                                if (setHubRightSidebarView) setHubRightSidebarView('main');
+                            }}
+                            className={`w-full flex items-center justify-between p-2.5 font-mono text-xs uppercase tracking-wider transition-all border ${
+                                hubView === 'stream'
+                                    ? 'bg-[#18181d] text-white border-zinc-700 font-bold'
+                                    : 'bg-black/60 text-zinc-300 border-zinc-800/90 hover:border-zinc-600 hover:text-white hover:bg-zinc-900/50'
+                            }`}
+                        >
+                            <div className="flex items-center gap-2.5">
+                                <SoundWaveIcon className="w-4 h-4 text-zinc-400" />
+                                <span className="font-bold">OPEN STREAM</span>
+                            </div>
+                            <span className="font-mono text-zinc-400">→</span>
+                        </button>
                     </div>
-                    <p className="font-mono text-[11px] text-zinc-400 mb-3.5 leading-relaxed">
-                        Private conversations with your network.
-                    </p>
-                    <div className="space-y-2">
-                        {/* COMRADES navigation row */}
-                        <button
-                            onClick={() => {
-                                if (setHubView) setHubView('conversations');
-                                if (setHubRightSidebarView) setHubRightSidebarView('comrades');
-                            }}
-                            className={`w-full text-left p-2.5 font-mono transition-all border group ${
-                                hubView === 'conversations' && hubRightSidebarView === 'comrades'
-                                    ? 'bg-[#18181d] border-zinc-700'
-                                    : 'bg-black/60 border-zinc-800/90 hover:border-zinc-600 hover:bg-zinc-900/50'
-                            }`}
-                        >
-                            <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2">
-                                    <UsersIcon className="w-4 h-4 text-zinc-400 group-hover:text-white transition-colors" />
-                                    <span className="text-xs font-bold uppercase tracking-wider text-white">COMRADES</span>
-                                </div>
-                                <span className="text-[10px] font-mono text-zinc-600">1:1</span>
-                            </div>
-                        </button>
 
-                        {/* CREWS navigation row */}
-                        <button
-                            onClick={() => {
-                                if (setHubView) setHubView('conversations');
-                                if (setHubRightSidebarView) setHubRightSidebarView('crew');
-                            }}
-                            className={`w-full text-left p-2.5 font-mono transition-all border group ${
-                                hubView === 'conversations' && hubRightSidebarView === 'crew'
-                                    ? 'bg-[#18181d] border-zinc-700'
-                                    : 'bg-black/60 border-zinc-800/90 hover:border-zinc-600 hover:bg-zinc-900/50'
-                            }`}
-                        >
-                            <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2">
-                                    <ShieldCheckIcon className="w-4 h-4 text-zinc-400 group-hover:text-white transition-colors" />
-                                    <span className="text-xs font-bold uppercase tracking-wider text-white">CREWS</span>
+                    {/* Card 2 — Converse */}
+                    <div className="bg-[#0c0c0e] border border-zinc-800 p-4 mx-4">
+                        <div className="flex items-center justify-between mb-1.5">
+                            <h3 className="font-mono text-xs font-bold text-white uppercase tracking-wider">
+                                // CONVERSE
+                            </h3>
+                            {(hubView === 'conversations' || hubRightSidebarView === 'conversations' || hubRightSidebarView === 'comrades' || hubRightSidebarView === 'crew') && (
+                                <span className="w-1.5 h-1.5 bg-green-500"></span>
+                            )}
+                        </div>
+                        <p className="font-mono text-[11px] text-zinc-400 mb-3.5 leading-relaxed">
+                            Private conversations with your network.
+                        </p>
+                        <div className="space-y-2">
+                            {/* COMRADES navigation row */}
+                            <button
+                                onClick={() => {
+                                    clearHubQueryParamsIfNeeded();
+                                    if (setHubView) setHubView('conversations');
+                                    if (setHubRightSidebarView) setHubRightSidebarView('comrades');
+                                }}
+                                className={`w-full text-left p-2.5 font-mono transition-all border group ${
+                                    hubView === 'conversations' && hubRightSidebarView === 'comrades'
+                                        ? 'bg-[#18181d] border-zinc-700'
+                                        : 'bg-black/60 border-zinc-800/90 hover:border-zinc-600 hover:bg-zinc-900/50'
+                                }`}
+                            >
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2">
+                                        <UsersIcon className="w-4 h-4 text-zinc-400 group-hover:text-white transition-colors" />
+                                        <span className="text-xs font-bold uppercase tracking-wider text-white">COMRADES</span>
+                                    </div>
+                                    <span className="text-[10px] font-mono text-zinc-600">1:1</span>
                                 </div>
-                                <span className="text-[10px] font-mono text-zinc-600">GROUP</span>
-                            </div>
-                        </button>
+                            </button>
+
+                            {/* CREWS navigation row */}
+                            <button
+                                onClick={() => {
+                                    clearHubQueryParamsIfNeeded();
+                                    if (setHubView) setHubView('conversations');
+                                    if (setHubRightSidebarView) setHubRightSidebarView('crew');
+                                }}
+                                className={`w-full text-left p-2.5 font-mono transition-all border group ${
+                                    hubView === 'conversations' && hubRightSidebarView === 'crew'
+                                        ? 'bg-[#18181d] border-zinc-700'
+                                        : 'bg-black/60 border-zinc-800/90 hover:border-zinc-600 hover:bg-zinc-900/50'
+                                }`}
+                            >
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2">
+                                        <ShieldCheckIcon className="w-4 h-4 text-zinc-400 group-hover:text-white transition-colors" />
+                                        <span className="text-xs font-bold uppercase tracking-wider text-white">CREWS</span>
+                                    </div>
+                                    <span className="text-[10px] font-mono text-zinc-600">GROUP</span>
+                                </div>
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
