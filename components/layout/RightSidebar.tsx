@@ -224,10 +224,15 @@ const DiscoverSidebar: React.FC<Pick<RightSidebarProps, 'activityFilter' | 'setA
 
                 {isActivityView ? (
                     <>
-                        <div className="flex items-center justify-between px-4">
-                            <button onClick={handleBackFromActivity} className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors">
-                                <ArrowLeftIcon className="w-4 h-4" />
-                                <span>// BACK_TO_DISCOVER</span>
+                        <div className="px-4 flex-shrink-0">
+                            <button
+                                type="button"
+                                onClick={handleBackFromActivity}
+                                className="w-full flex items-center gap-2.5 p-2.5 bg-[#0c0c0e] border border-zinc-800 hover:border-zinc-600 hover:bg-zinc-900/50 text-zinc-300 hover:text-white font-mono text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer group"
+                                aria-label="Back to Explore"
+                            >
+                                <ArrowLeftIcon className="w-4 h-4 flex-shrink-0 text-zinc-400 group-hover:text-white group-hover:-translate-x-0.5 transition-transform" />
+                                <span>// BACK TO EXPLORE</span>
                             </button>
                         </div>
                         <div className="bg-[#0c0c0e] border border-zinc-800 p-4 mx-4">
@@ -1085,18 +1090,20 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
             <div className="h-full flex flex-col gap-5 overflow-y-auto no-scrollbar">
                 {isBrowsingView ? (
                     <>
-                        <div className="flex items-center justify-between px-4">
+                        <div className="px-4 flex-shrink-0">
                             <button
-                            onClick={() => {
-                                setIsBrowsingView(false);
-                                setSpotlightIsBrowsing?.(false);
-                                setSpotlightBrowseState?.(null);
-                                navigate(isCollabs ? '/spotlight?tab=Collabs' : '/spotlight?tab=Showcase');
-                            }}
-                            className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer"
-                        >
-                                <ArrowLeftIcon className="w-4 h-4" />
-                                <span>{isCollabs ? '// BACK_TO_COLLABS' : '// BACK TO SHOWCASE'}</span>
+                                type="button"
+                                onClick={() => {
+                                    setIsBrowsingView(false);
+                                    setSpotlightIsBrowsing?.(false);
+                                    setSpotlightBrowseState?.(null);
+                                    navigate(isCollabs ? '/spotlight?tab=Collabs' : '/spotlight?tab=Showcase');
+                                }}
+                                className="w-full flex items-center gap-2.5 p-2.5 bg-[#0c0c0e] border border-zinc-800 hover:border-zinc-600 hover:bg-zinc-900/50 text-zinc-300 hover:text-white font-mono text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer group"
+                                aria-label={isCollabs ? 'Back to Collabs' : 'Back to Spotlight'}
+                            >
+                                <ArrowLeftIcon className="w-4 h-4 flex-shrink-0 text-zinc-400 group-hover:text-white group-hover:-translate-x-0.5 transition-transform" />
+                                <span>{isCollabs ? '// BACK_TO_COLLABS' : '// BACK TO SPOTLIGHT'}</span>
                             </button>
                         </div>
                         <div className="bg-[#0c0c0e] border border-zinc-800 p-4 mx-4">
@@ -1144,11 +1151,12 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
                     <>
                         {pinnedViewMode === 'options' ? (
                             <>
-                                <div className="flex items-center justify-between px-4">
+                                <div className="px-4 flex-shrink-0">
                                     <button
+                                        type="button"
                                         onClick={() => {
                                             setIsPinnedView(false);
-                                            if (showPinnedHighlights) {
+                                            if (showPinnedHighlights || showPinnedProfiles) {
                                                 setShowPinnedHighlights(false);
                                                 setShowPinnedProfiles?.(false);
                                                 setSpotlightBrowseState(null);
@@ -1156,10 +1164,11 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
                                                 navigate('/spotlight?tab=Showcase');
                                             }
                                         }}
-                                        className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer"
+                                        className="w-full flex items-center gap-2.5 p-2.5 bg-[#0c0c0e] border border-zinc-800 hover:border-zinc-600 hover:bg-zinc-900/50 text-zinc-300 hover:text-white font-mono text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer group"
+                                        aria-label="Back to Spotlight"
                                     >
-                                        <ArrowLeftIcon className="w-4 h-4" />
-                                        <span>// BACK TO SHOWCASE</span>
+                                        <ArrowLeftIcon className="w-4 h-4 flex-shrink-0 text-zinc-400 group-hover:text-white group-hover:-translate-x-0.5 transition-transform" />
+                                        <span>// BACK TO SPOTLIGHT</span>
                                     </button>
                                 </div>
                                 <div className="bg-[#0c0c0e] border border-zinc-800 p-4 mx-4">
@@ -1200,16 +1209,19 @@ const SpotlightSidebar: React.FC<Pick<RightSidebarProps, 'spotlightBrowseState' 
                             </>
                         ) : (
                             <>
-                                <div className="flex items-center justify-between px-4">
-                                    <button onClick={() => { setPinnedViewMode('options'); setPinnedProfileSearchQuery(''); }} className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer">
-                                        <ArrowLeftIcon className="w-4 h-4" />
+                                <div className="px-4 flex-shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setPinnedViewMode('options');
+                                            setPinnedProfileSearchQuery('');
+                                        }}
+                                        className="w-full flex items-center gap-2.5 p-2.5 bg-[#0c0c0e] border border-zinc-800 hover:border-zinc-600 hover:bg-zinc-900/50 text-zinc-300 hover:text-white font-mono text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer group"
+                                        aria-label="Back to Pins"
+                                    >
+                                        <ArrowLeftIcon className="w-4 h-4 flex-shrink-0 text-zinc-400 group-hover:text-white group-hover:-translate-x-0.5 transition-transform" />
                                         <span>// BACK TO PINS</span>
                                     </button>
-                                    {followedProfiles.length > 0 && (
-                                        <span className="font-mono text-[10px] text-zinc-400 border border-zinc-800 bg-black px-2 py-0.5">
-                                            // {followedProfiles.length} {followedProfiles.length === 1 ? 'CREATOR' : 'CREATORS'}
-                                        </span>
-                                    )}
                                 </div>
                                 <div className="px-4 space-y-3 min-w-0">
                                     <div className="relative w-full">
@@ -2472,8 +2484,36 @@ const HubSidebar: React.FC<Pick<RightSidebarProps, 'hubView' | 'setHubView' | 'h
     const navigate = ReactRouterDOM.useNavigate();
     const location = ReactRouterDOM.useLocation();
 
+    const searchParams = new URLSearchParams(location.search);
+    const queryView = searchParams.get('view') || searchParams.get('tab');
+    const isInStream = hubView === 'stream' || queryView === 'stream';
+
+    const isInComradesOrCrews =
+        queryView !== 'stream' &&
+        (hubView === 'conversations' ||
+            hubRightSidebarView === 'comrades' ||
+            hubRightSidebarView === 'crew' ||
+            hubRightSidebarView === 'conversations' ||
+            queryView === 'conversations' ||
+            queryView === 'comrades' ||
+            queryView === 'crew' ||
+            Boolean(searchParams.get('crewId')) ||
+            Boolean(searchParams.get('invite')) ||
+            Boolean(searchParams.get('conversationId')));
+
+    const showBackToHub = isInStream || isInComradesOrCrews;
+
     const clearHubQueryParamsIfNeeded = () => {
         if (location.pathname === '/hub' && location.search) {
+            navigate('/hub', { replace: true });
+        }
+    };
+
+    const handleBackToHub = () => {
+        if (setSelectedHubConversation) setSelectedHubConversation(null);
+        if (setHubView) setHubView('welcome');
+        if (setHubRightSidebarView) setHubRightSidebarView('main');
+        if (location.pathname !== '/hub' || location.search) {
             navigate('/hub', { replace: true });
         }
     };
@@ -2481,19 +2521,17 @@ const HubSidebar: React.FC<Pick<RightSidebarProps, 'hubView' | 'setHubView' | 'h
     return (
         <aside className="hidden lg:block w-80 xl:w-[340px] flex-shrink-0 border-l border-zinc-800 bg-[#09090b] h-screen sticky top-0 py-6">
             <div className="h-full flex flex-col gap-4">
-                {hubView === 'stream' && (
-                    <div className="flex items-center gap-2 px-4 flex-shrink-0">
-                        <button 
-                            onClick={() => {
-                                clearHubQueryParamsIfNeeded();
-                                if (setHubView) setHubView('welcome');
-                            }} 
-                            className="p-1.5 border border-zinc-800 bg-[#0c0c0e] hover:border-zinc-600 text-zinc-400 hover:text-white transition-colors" 
-                            aria-label="Back to Global Collective"
+                {showBackToHub && (
+                    <div className="px-4 flex-shrink-0">
+                        <button
+                            type="button"
+                            onClick={handleBackToHub}
+                            className="w-full flex items-center gap-2.5 p-2.5 bg-[#0c0c0e] border border-zinc-800 hover:border-zinc-600 hover:bg-zinc-900/50 text-zinc-300 hover:text-white font-mono text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer group"
+                            aria-label="Back to Hub"
                         >
-                            <ArrowLeftIcon className="w-4 h-4" />
+                            <ArrowLeftIcon className="w-4 h-4 flex-shrink-0 text-zinc-400 group-hover:text-white group-hover:-translate-x-0.5 transition-transform" />
+                            <span>// BACK TO HUB</span>
                         </button>
-                        <h2 className="font-mono text-xs font-bold text-white uppercase tracking-wider">// STREAM</h2>
                     </div>
                 )}
 
@@ -2603,7 +2641,7 @@ const HubSidebar: React.FC<Pick<RightSidebarProps, 'hubView' | 'setHubView' | 'h
     );
 };
 
-const MySpaceSidebar = () => {
+const MySpaceSidebar: React.FC<{ onSelectUploads?: () => void }> = ({ onSelectUploads }) => {
     const location = ReactRouterDOM.useLocation();
     const navigate = ReactRouterDOM.useNavigate();
     const [searchParams] = ReactRouterDOM.useSearchParams();
@@ -2643,6 +2681,7 @@ const MySpaceSidebar = () => {
                             <ReactRouterDOM.Link
                                 key={btn.name}
                                 to={btn.path}
+                                onClick={btn.name === 'Uploads' ? onSelectUploads : undefined}
                                 className="w-full flex items-center gap-2.5 text-left p-2.5 font-mono text-xs uppercase tracking-wider bg-black border border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-600 transition-colors"
                             >
                                 <btn.icon className="w-4 h-4" />
@@ -2777,8 +2816,10 @@ const TargetSelectionModal: React.FC<{ isOpen: boolean; onClose: () => void; onS
     );
 };
 
-const UploadsSidebar: React.FC<{ setUploadTriggerTarget: (target: string | null) => void }> = ({ setUploadTriggerTarget }) => {
-    const navigate = ReactRouterDOM.useNavigate();
+const UploadsSidebar: React.FC<{
+    setUploadTriggerTarget: (target: string | null) => void;
+    onBackToMySpaceSidebar: () => void;
+}> = ({ setUploadTriggerTarget, onBackToMySpaceSidebar }) => {
     const [isTargetModalOpen, setIsTargetModalOpen] = useState(false);
     
     const creationItems = [
@@ -2796,14 +2837,15 @@ const UploadsSidebar: React.FC<{ setUploadTriggerTarget: (target: string | null)
         <>
             <aside className="hidden lg:block w-80 xl:w-[340px] flex-shrink-0 border-l border-zinc-800 bg-[#09090b] h-screen sticky top-0 py-6">
                 <div className="h-full flex flex-col gap-4">
-                    <div className="px-4">
+                    <div className="px-4 flex-shrink-0">
                         <button 
-                            onClick={() => navigate('/myspace')} 
-                            className="flex items-center gap-2 text-zinc-400 hover:text-white font-mono text-xs uppercase tracking-wider transition-colors" 
+                            type="button"
+                            onClick={onBackToMySpaceSidebar} 
+                            className="w-full flex items-center gap-2.5 p-2.5 bg-[#0c0c0e] border border-zinc-800 hover:border-zinc-600 hover:bg-zinc-900/50 text-zinc-300 hover:text-white font-mono text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer group" 
                             aria-label="Back to My Space"
                         >
-                            <ArrowLeftIcon className="w-4 h-4" />
-                            <span>// MY_SPACE</span>
+                            <ArrowLeftIcon className="w-4 h-4 flex-shrink-0 text-zinc-400 group-hover:text-white group-hover:-translate-x-0.5 transition-transform" />
+                            <span>// BACK TO MY SPACE</span>
                         </button>
                     </div>
 
@@ -2836,6 +2878,13 @@ const UploadsSidebar: React.FC<{ setUploadTriggerTarget: (target: string | null)
 
 const RightSidebar: React.FC<RightSidebarProps> = ({ variant, ...props }) => {
     const location = ReactRouterDOM.useLocation();
+    const [showMySpaceSidebarInUploads, setShowMySpaceSidebarInUploads] = useState(false);
+
+    useEffect(() => {
+        if (variant !== 'uploads') {
+            setShowMySpaceSidebarInUploads(false);
+        }
+    }, [variant, location.pathname]);
 
     const renderSidebarContent = () => {
         if (variant === 'settings' || location.pathname.startsWith('/settings')) {
@@ -2902,7 +2951,14 @@ const RightSidebar: React.FC<RightSidebarProps> = ({ variant, ...props }) => {
             case 'myspace':
                 return <MySpaceSidebar />;
             case 'uploads':
-                return <UploadsSidebar setUploadTriggerTarget={props.setUploadTriggerTarget || (() => {})} />;
+                return showMySpaceSidebarInUploads ? (
+                    <MySpaceSidebar onSelectUploads={() => setShowMySpaceSidebarInUploads(false)} />
+                ) : (
+                    <UploadsSidebar
+                        setUploadTriggerTarget={props.setUploadTriggerTarget || (() => {})}
+                        onBackToMySpaceSidebar={() => setShowMySpaceSidebarInUploads(true)}
+                    />
+                );
             case 'profile':
                 return <PeopleSearchPanel mode="sidebar" />;
             case 'notifications':
